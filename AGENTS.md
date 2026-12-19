@@ -8,17 +8,19 @@ This file gives **Stellar Hacks: Full Orbit** judges and AI coding agents an exa
 
 ```text
 muxsweep/
-├── README.md                          # Pitch, 4 Mixtape tracks, live Testnet proofs, transparency matrix
+├── Cargo.toml                         # Root Rust workspace for all 3 Soroban Protocol 30 crates
+├── LICENSE                            # MIT License
+├── README.md                          # Pitch, Mixtape tracks, live Testnet proofs, mainnet roadmap
 ├── AGENTS.md                          # This guide (commands, invariants, live CLI verification)
-├── bin/
-│   └── stellar.exe                    # Bundled Stellar CLI v30.1.0 (Windows)
+├── netlify.toml                       # Netlify build & Functions config (base = apps/web)
 ├── config/
 │   └── deployments.json               # Network metadata, external Protocol 30 contracts, deploy manifest
 ├── scripts/
 │   ├── demo.ps1                       # 1-command Windows PowerShell launcher (API :4001 + Web :5173)
 │   ├── demo.sh                        # 1-command macOS/Linux/Git Bash launcher (API :4001 + Web :5173)
+│   ├── verify-testnet.mjs             # Zero-key live RPC + Horizon verifier (21/21 checks)
 │   └── deploy-testnet.mjs             # Zero-dependency Node script: Friendbot fund, deploy, init, verify
-├── contracts/                         # 3 standalone Soroban crates (NOT a single Cargo workspace)
+├── contracts/                         # 3 Soroban crates in root Cargo workspace
 │   ├── omnibus_vault/                 # CAP-0084 W... deposit router, O(1) share accounting, CCTP hook
 │   │   ├── Cargo.toml                 # soroban-sdk = "30.1.0"
 │   │   └── src/lib.rs
@@ -41,10 +43,13 @@ muxsweep/
     │           └── treasuryEngine.ts  # Virtual sub-accounts, O(1) sweep/harvest, oracle defense state
     └── web/                           # @muxsweep/web — React 19 + Vite + Tailwind v4 (port 5173)
         ├── package.json               # @stellar/stellar-sdk ^17.5.0, @stellar/varial-sdk ^7.0.0
+        ├── netlify/functions/
+        │   └── oracle-keeper.mts      # 30-min Netlify Scheduled Function keeping Testnet OracleGuard fresh
         └── src/
-            ├── lib/wallet.ts          # Varial Wallet v7 integration + Institutional Demo Signer fallback
+            ├── lib/wallet.ts          # Varial Wallet v7 + 1-click Friendbot Testnet Wallet + Demo Signer
+            ├── lib/sorobanTestnet.ts  # Direct browser-to-Testnet Soroban RPC & tx signing client
             ├── lib/muxedAddress.ts    # Client-side CAP-0084 W... helper
-            ├── store/treasuryStore.tsx# Live SSE state store
+            ├── store/treasuryStore.tsx# Live Testnet + optional Sandbox state store
             └── views/                 # Overview, VirtualAccountFactory, CctpBridge, YieldEngine,
                                        # OracleDefense, ProtocolInspector
 ```
@@ -78,23 +83,19 @@ Any modification to contracts, API, or UI **must preserve** these invariants:
 # Optional: ./scripts/demo.sh --skip-install
 ```
 
+### Zero-Key On-Chain Verification (`21/21` Checks)
+
+```bash
+node scripts/verify-testnet.mjs
+```
+
 ### Soroban Smart Contracts (`soroban-sdk 30.1.0`, `wasm32v1-none`)
 
-> **Important:** There is no root `Cargo.toml`. Each contract in `contracts/` is an independent Cargo crate. Run commands per crate (or loop over all three).
-
-**Run all Rust unit tests:**
-```powershell
-# PowerShell
-foreach ($c in 'omnibus_vault','oracle_guard','yield_adapter') {
-  Push-Location "contracts\$c"; cargo test; Pop-Location
-}
-```
+**Run all 24 Rust unit tests from the workspace root:**
 ```bash
-# Bash
-for c in omnibus_vault oracle_guard yield_adapter; do
-  (cd "contracts/$c" && cargo test)
-done
+cargo test --workspace
 ```
+*(Windows hosts without MSVC `link.exe`: `cargo +stable-x86_64-pc-windows-gnu test --workspace`)*
 
 **Compile release WASMs (`wasm32v1-none`):**
 ```powershell
@@ -167,7 +168,7 @@ curl -s http://localhost:4001/api/health
 
 ## 5. Live Stellar Testnet Verification Commands
 
-All commands below use `--send no` (read-only simulation against live Testnet RPC) and require **no secret keys**. On Windows, you can use `.\bin\stellar.exe` directly instead of `stellar`.
+All commands below use `--send no` (read-only simulation against live Testnet RPC) and require **no secret keys**. Live hosted frontend: **https://muxsweep.netlify.app**.
 
 ### Deployed Testnet Contract IDs
 - **`OmnibusVault`:** `CDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIC7A`
