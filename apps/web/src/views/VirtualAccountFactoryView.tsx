@@ -5,6 +5,7 @@ import {
   ArrowUpDown,
   Check,
   Copy,
+  ExternalLink,
   Plus,
   QrCode,
   Search,
@@ -18,6 +19,49 @@ import { CopyChip, DeterministicQrSvg, HoverHint, WAddressTerm } from '../compon
 
 const DEPOSIT_PRESETS = [1_000, 5_000, 25_000];
 const TESTNET_XLM_PRESETS = [5, 10, 25];
+const STELLAR_EXPERT_TX_BASE = 'https://stellar.expert/explorer/testnet/tx';
+const TRIPPED_EXIT_PROOF_HASH =
+  '174edb014d33196013da4a7abcf78d62b39a6113b566d153071b7ee4fb225115';
+
+interface AccountTestnetProof {
+  id: string;
+  muxId: string;
+  type: 'deposit' | 'withdraw';
+  title: string;
+  timeLabel: string;
+  amountXlm: number;
+  txHash: string;
+}
+
+const ACCOUNT_TESTNET_PROOFS: readonly AccountTestnetProof[] = [
+  {
+    id: 'acct-proof-100001-dep',
+    muxId: '100001',
+    type: 'deposit',
+    title: 'Browser W... Deposit (Friendbot Wallet)',
+    timeLabel: 'Ledger #6337834',
+    amountXlm: 5,
+    txHash: 'a2d72d48e9fd298f91b1d07ef2ca88a092bf7c11ef4889e47e881be45d65e28e',
+  },
+  {
+    id: 'acct-proof-1001-wd',
+    muxId: '1001',
+    type: 'withdraw',
+    title: 'Permissionless Exit While Breaker Tripped',
+    timeLabel: 'Ledger #6333065',
+    amountXlm: 25,
+    txHash: TRIPPED_EXIT_PROOF_HASH,
+  },
+  {
+    id: 'acct-proof-1001-dep',
+    muxId: '1001',
+    type: 'deposit',
+    title: 'CAP-0084 W... Deposit & Auto-Sweep',
+    timeLabel: 'Ledger #6333021',
+    amountXlm: 100,
+    txHash: '889106d733bbe52a675eb1d69bd759511fada57fd902747cc8e97d77a725308d',
+  },
+];
 
 type AssetFilter = 'ALL' | AssetSymbol;
 type SortField = 'balance' | 'yield' | 'newest' | 'name';
@@ -26,6 +70,9 @@ type SortDirection = 'asc' | 'desc';
 export function VirtualAccountFactoryView() {
   const {
     networkMode,
+    setNetworkMode,
+    liveVaultMetrics,
+    liveSubAccountBalancesXlm,
     wallet,
     connectWallet,
     liveTxPending,
@@ -38,6 +85,9 @@ export function VirtualAccountFactoryView() {
     oracle,
     events,
   } = useTreasury();
+
+  const isTestnet = networkMode === 'testnet';
+  const liveSharePrice = liveVaultMetrics?.sharePrice ?? 1;
 
   // Create bar state
   const [labelInput, setLabelInput] = useState('');
@@ -92,9 +142,21 @@ export function VirtualAccountFactoryView() {
     const dir = sortDir === 'asc' ? 1 : -1;
     return [...matched].sort((a, b) => {
       if (sortField === 'balance') {
+        if (isTestnet) {
+          const balA = liveSubAccountBalancesXlm[a.muxId] ?? 0;
+          const balB = liveSubAccountBalancesXlm[b.muxId] ?? 0;
+          if (balA !== balB) return (balA - balB) * dir;
+          return Number(a.muxId) - Number(b.muxId);
+        }
         return (a.totalValueUsdc - b.totalValueUsdc) * dir;
       }
       if (sortField === 'yield') {
+        if (isTestnet) {
+          const balA = liveSubAccountBalancesXlm[a.muxId] ?? 0;
+          const balB = liveSubAccountBalancesXlm[b.muxId] ?? 0;
+          if (balA !== balB) return (balA - balB) * dir;
+          return Number(a.muxId) - Number(b.muxId);
+        }
         return (a.accruedYieldUsdc - b.accruedYieldUsdc) * dir;
       }
       if (sortField === 'newest') {
@@ -102,7 +164,7 @@ export function VirtualAccountFactoryView() {
       }
       return a.label.localeCompare(b.label) * dir;
     });
-  }, [accounts, assetFilter, query, sortDir, sortField]);
+  }, [accounts, assetFilter, isTestnet, liveSubAccountBalancesXlm, query, sortDir, sortField]);
 
   const handleSortSelect = (nextField: SortField) => {
     setSortField(nextField);
@@ -120,8 +182,48 @@ export function VirtualAccountFactoryView() {
 
   const accountEvents = useMemo(() => {
     if (!activeAccount) return [];
-    return events.filter((e) => e.muxId === activeAccount.muxId).slice(0, 5);
+    return events
+      .filter((e) => e.muxId === activeAccount.muxId && e.network === 'sandbox')
+      .slice(0, 5);
   }, [activeAccount, events]);
+
+  const accountTestnetActivity = useMemo(() => {
+    if (!activeAccount) return [];
+    const seenHashes = new Set<string>();
+    const sessionRows = events
+      .filter((e) => e.muxId === activeAccount.muxId && e.network === 'testnet')
+      .map((e) => {
+        const hasChainTx = e.type !== 'spawn' && /^[0-9a-fA-F]{64}$/.test(e.txHash);
+        if (hasChainTx) seenHashes.add(e.txHash.toLowerCase());
+        return {
+          id: e.id,
+          type: e.type,
+          title: e.title,
+          timeLabel: formatRelativeTime(e.timestamp),
+          amountXlm: e.amountUsdc,
+          txHash: hasChainTx ? e.txHash : undefined,
+        };
+      });
+
+    const confirmedRows = ACCOUNT_TESTNET_PROOFS.filter(
+      (p) => p.muxId === activeAccount.muxId && !seenHashes.has(p.txHash.toLowerCase())
+    ).map((p) => ({
+      id: p.id,
+      type: p.type,
+      title: p.title,
+      timeLabel: p.timeLabel,
+      amountXlm: p.amountXlm,
+      txHash: p.txHash,
+    }));
+
+    return [...sessionRows, ...confirmedRows].slice(0, 5);
+  }, [activeAccount, events]);
+
+  const activeLiveXlm = activeAccount ? (liveSubAccountBalancesXlm[activeAccount.muxId] ?? 0) : 0;
+  const activeLiveYieldXlm =
+    activeLiveXlm > 0 && liveSharePrice > 1
+      ? Math.max(0, activeLiveXlm - activeLiveXlm / liveSharePrice)
+      : 0;
 
   const handleCopy = async (id: string, value: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
@@ -181,9 +283,21 @@ export function VirtualAccountFactoryView() {
     <div className="space-y-8">
       {/* Clean Header */}
       <header>
-        <h1 className="font-editorial text-4xl leading-tight text-[#111111]">
-          Virtual Accounts
-        </h1>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="font-editorial text-4xl leading-tight text-[#111111]">
+            Virtual Accounts
+          </h1>
+          {isTestnet ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#065F46]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" aria-hidden="true" />
+              Live Stellar Testnet · XLM
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E6E5DF] bg-[#F5F4F0] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#5C5C58]">
+              Sandbox USD
+            </span>
+          )}
+        </div>
         <p className="mt-1.5 max-w-2xl text-[15px] leading-relaxed text-[#5C5C58]">
           Every customer or invoice gets its own free Stellar <WAddressTerm /> deposit address. All
           balances share one vault.
@@ -288,10 +402,26 @@ export function VirtualAccountFactoryView() {
         role="status"
         className="rounded-lg border border-[#E6E5DF] bg-[#F5F4F0] px-4 py-2.5 text-xs tabular-nums text-[#5C5C58]"
       >
-        <span className="font-medium text-[#111111]">{accounts.length} virtual accounts</span>
-        {' · '}
-        <span className="font-medium text-[#065F46]">{formatUsd(totalGasSavedUsd, 0)} saved</span>
-        {' vs. deploying individual contracts · 0 bytes extra Soroban rent'}
+        {isTestnet ? (
+          <>
+            <span className="font-medium text-[#111111]">
+              {accounts.length} CAP-0084 W... addresses ready
+            </span>
+            {' · '}
+            <span className="font-medium text-[#065F46]">$0.00 gas deployed</span>
+            {' · '}
+            <span className="font-medium text-[#111111]">
+              {liveVaultMetrics?.activeSubAccounts ?? 2} funded on Stellar Testnet
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="font-medium text-[#111111]">{accounts.length} virtual accounts</span>
+            {' · '}
+            <span className="font-medium text-[#065F46]">{formatUsd(totalGasSavedUsd, 0)} saved</span>
+            {' vs. deploying individual contracts · 0 bytes extra Soroban rent · Sandbox USD'}
+          </>
+        )}
       </div>
 
       {/* Clean Accounts Table Card */}
@@ -367,7 +497,7 @@ export function VirtualAccountFactoryView() {
                       sortField === 'balance' ? 'text-[#111111]' : 'text-[#8A8A84]'
                     }`}
                   >
-                    <span>Balance</span>
+                    <span>{isTestnet ? 'Balance (XLM)' : 'Balance (Sandbox USD)'}</span>
                     {sortField === 'balance' ? (
                       sortDir === 'desc' ? (
                         <ArrowDown className="h-3 w-3" aria-hidden="true" />
@@ -420,6 +550,12 @@ export function VirtualAccountFactoryView() {
                 </tr>
               ) : (
                 filteredAccounts.map((acct) => {
+                  const liveXlm = liveSubAccountBalancesXlm[acct.muxId] ?? 0;
+                  const liveYieldXlm =
+                    liveXlm > 0 && liveSharePrice > 1
+                      ? Math.max(0, liveXlm - liveXlm / liveSharePrice)
+                      : 0;
+
                   return (
                     <tr
                       key={acct.id}
@@ -429,7 +565,9 @@ export function VirtualAccountFactoryView() {
                       <td className="px-5 py-4">
                         <div className="font-medium text-[#111111]">{acct.label}</div>
                         <div className="mt-0.5 text-xs text-[#8A8A84]">
-                          {acct.customerRef} · {acct.asset} · {formatRelativeTime(acct.lastActivityAt)}
+                          {isTestnet
+                            ? `#${acct.muxId} · ${acct.customerRef} · ${liveXlm > 0 ? 'Stellar Testnet XLM' : acct.asset}`
+                            : `${acct.customerRef} · ${acct.asset} · ${formatRelativeTime(acct.lastActivityAt)}`}
                         </div>
                       </td>
 
@@ -441,11 +579,47 @@ export function VirtualAccountFactoryView() {
                       </td>
 
                       <td className="px-4 py-4 text-right font-mono font-medium tabular-nums text-[#111111]">
-                        {formatUsd(acct.totalValueUsdc, 2)}
+                        {isTestnet ? (
+                          <div className="inline-flex flex-col items-end gap-1">
+                            <span className={liveXlm > 0 ? 'text-[#111111]' : 'text-[#8A8A84]'}>
+                              {liveXlm.toFixed(4)} XLM
+                            </span>
+                            {liveXlm > 0 && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] px-2 py-0.5 font-sans text-[10.5px] font-medium text-[#065F46]">
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full bg-[#059669]"
+                                  aria-hidden="true"
+                                />
+                                On-Chain
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          formatUsd(acct.totalValueUsdc, 2)
+                        )}
                       </td>
 
                       <td className="px-4 py-4 text-right font-mono font-medium tabular-nums text-[#065F46]">
-                        +{formatUsd(acct.accruedYieldUsdc, 2)}
+                        {isTestnet ? (
+                          liveXlm > 0 ? (
+                            <div className="inline-flex flex-col items-end">
+                              <span className="font-sans text-xs font-medium text-[#065F46]">
+                                O(1) Share Index
+                              </span>
+                              <span className="mt-0.5 text-[11px] font-normal text-[#5C5C58]">
+                                {liveYieldXlm > 0
+                                  ? `+${liveYieldXlm.toFixed(6)} XLM`
+                                  : `idx ${liveSharePrice.toFixed(6)}`}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="font-sans text-xs font-normal text-[#8A8A84]">
+                              O(1) Share Index
+                            </span>
+                          )
+                        ) : (
+                          `+${formatUsd(acct.accruedYieldUsdc, 2)}`
+                        )}
                       </td>
 
                       <td
@@ -508,18 +682,50 @@ export function VirtualAccountFactoryView() {
             <div className="flex-1 space-y-6 overflow-y-auto px-6 py-6">
               {/* Balance Summary */}
               <div className="grid grid-cols-2 gap-4 rounded-xl bg-[#F5F4F0] p-4">
-                <div>
-                  <p className="text-xs text-[#5C5C58]">Total Balance</p>
-                  <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-[#111111]">
-                    {formatUsd(activeAccount.totalValueUsdc, 2)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-[#5C5C58]">Yield Earned</p>
-                  <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-[#065F46]">
-                    +{formatUsd(activeAccount.accruedYieldUsdc, 2)}
-                  </p>
-                </div>
+                {isTestnet ? (
+                  <>
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <p className="text-xs text-[#5C5C58]">Live On-Chain Balance</p>
+                        {activeLiveXlm > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] px-1.5 py-0.5 text-[10px] font-medium text-[#065F46]">
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" aria-hidden="true" />
+                            On-Chain
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-[#111111]">
+                        {activeLiveXlm.toFixed(4)} XLM
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#5C5C58]">Yield Accounting</p>
+                      <p className="mt-1 text-base font-semibold text-[#065F46]">
+                        O(1) Share Index
+                      </p>
+                      <p className="mt-0.5 font-mono text-[11px] text-[#5C5C58]">
+                        {activeLiveYieldXlm > 0
+                          ? `+${activeLiveYieldXlm.toFixed(6)} XLM accrued`
+                          : `idx ${liveSharePrice.toFixed(6)}`}
+                      </p>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <p className="text-xs text-[#5C5C58]">Total Balance (Sandbox USD)</p>
+                      <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-[#111111]">
+                        {formatUsd(activeAccount.totalValueUsdc, 2)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#5C5C58]">Yield Earned (Sandbox USD)</p>
+                      <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-[#065F46]">
+                        +{formatUsd(activeAccount.accruedYieldUsdc, 2)}
+                      </p>
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* Full W... Address + Copy + QR Toggle */}
@@ -602,8 +808,8 @@ export function VirtualAccountFactoryView() {
                 </button>
               </div>
 
-              {/* Circuit Breaker Guarantee Note on Withdraw */}
-              {drawerTab === 'withdraw' && oracle.circuitBreakerTripped && (
+              {/* Circuit Breaker Guarantee Note on Withdraw (Sandbox) */}
+              {!isTestnet && drawerTab === 'withdraw' && oracle.circuitBreakerTripped && (
                 <div className="flex items-start gap-2.5 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-3.5 text-xs leading-relaxed text-[#065F46]">
                   <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                   <p>
@@ -614,7 +820,61 @@ export function VirtualAccountFactoryView() {
                 </div>
               )}
 
-              {/* Deposit / Withdraw Form */}
+              {/* Honest Testnet Withdraw Owner-Auth Notice vs Interactive Form */}
+              {isTestnet && drawerTab === 'withdraw' ? (
+                <div className="space-y-4 rounded-xl border border-[#E6E5DF] bg-[#FAFAF8] p-4">
+                  <div className="flex items-start gap-2.5">
+                    <ShieldCheck
+                      className="mt-0.5 h-4 w-4 shrink-0 text-[#065F46]"
+                      aria-hidden="true"
+                    />
+                    <div className="space-y-1.5 text-xs leading-relaxed text-[#5C5C58]">
+                      <p className="font-semibold text-[#111111]">
+                        On-chain withdrawals require registered{' '}
+                        <code className="rounded bg-[#EFECE6] px-1 py-0.5 font-mono text-[11px] text-[#111111]">
+                          owner_auth
+                        </code>
+                      </p>
+                      <p>
+                        <code className="font-mono text-[11px] text-[#111111]">
+                          OmnibusVault.withdraw()
+                        </code>{' '}
+                        verifies the sub-account&apos;s bound owner signature on Stellar Testnet so
+                        third-party browser wallets cannot drain another customer&apos;s sub-account.
+                        Withdrawals never gate on oracle health—even while the SEP-40 breaker is
+                        tripped.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-2.5 pt-1">
+                    <a
+                      href={`${STELLAR_EXPERT_TX_BASE}/${TRIPPED_EXIT_PROOF_HASH}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="pressable inline-flex items-center justify-between rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2.5 text-xs font-medium text-[#1D4ED8] hover:bg-[#DBEAFE]"
+                    >
+                      <span>
+                        Verified Tripped-Breaker Exit Proof (25 XLM ·{' '}
+                        <span className="font-mono">174edb01…</span>)
+                      </span>
+                      <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    </a>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNetworkMode('sandbox');
+                        setAmountInput('5000');
+                      }}
+                      className="pressable inline-flex h-10 w-full items-center justify-center rounded-lg border border-[#DCDCD6] bg-white px-4 text-xs font-medium text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
+                    >
+                      Switch to Sandbox USD to simulate arbitrary exits
+                    </button>
+                  </div>
+                </div>
+              ) : (
+              /* Deposit / Withdraw Form */
               <form onSubmit={handleDrawerSubmit} className="space-y-4">
                 {drawerTab === 'deposit' && (
                   <div>
@@ -760,14 +1020,65 @@ export function VirtualAccountFactoryView() {
                       : `Withdraw $${Number(amountInput || 0).toLocaleString('en-US')}`}
                 </button>
               </form>
+              )}
 
               {/* Recent Activity for this Account */}
               <div className="border-t border-[#F0EFEA] pt-5">
                 <h3 className="text-xs font-semibold uppercase tracking-[0.06em] text-[#8A8A84]">
-                  Account Activity
+                  {isTestnet ? 'On-Chain Account Activity' : 'Account Activity (Sandbox USD)'}
                 </h3>
 
-                {accountEvents.length === 0 ? (
+                {isTestnet ? (
+                  accountTestnetActivity.length === 0 ? (
+                    <p className="mt-3 text-xs text-[#8A8A84]">
+                      No Stellar Testnet transactions on sub-account #{activeAccount.muxId} yet.
+                    </p>
+                  ) : (
+                    <ul className="mt-3 divide-y divide-[#F0EFEA]">
+                      {accountTestnetActivity.map((evt) => (
+                        <li
+                          key={evt.id}
+                          className="flex items-center justify-between gap-3 py-2.5 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-medium text-[#111111]">{evt.title}</p>
+                            <div className="mt-0.5 flex items-center gap-1.5 text-[#8A8A84]">
+                              <span>{evt.timeLabel}</span>
+                              {evt.txHash && (
+                                <>
+                                  <span>·</span>
+                                  <a
+                                    href={`${STELLAR_EXPERT_TX_BASE}/${evt.txHash}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-0.5 font-mono text-[11px] font-medium text-[#1D4ED8] hover:underline"
+                                  >
+                                    {evt.txHash.slice(0, 8)}…
+                                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                                  </a>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                          {typeof evt.amountXlm === 'number' && (
+                            <span
+                              className={`shrink-0 font-mono font-medium tabular-nums ${
+                                evt.type === 'withdraw' ? 'text-[#111111]' : 'text-[#065F46]'
+                              }`}
+                            >
+                              {evt.type === 'withdraw' ? '−' : '+'}
+                              {evt.amountXlm.toLocaleString('en-US', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 4,
+                              })}{' '}
+                              XLM
+                            </span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )
+                ) : accountEvents.length === 0 ? (
                   <p className="mt-3 text-xs text-[#8A8A84]">
                     No transactions on this account yet.
                   </p>

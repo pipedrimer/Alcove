@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { NavViewId, WalletProvider } from '../types/treasury';
+import type { NavViewId, NetworkMode, WalletProvider } from '../types/treasury';
 import { useTreasury } from '../store/treasuryStore';
 import { formatAddress, formatCompactUsd, formatNumber } from '../lib/format';
 import { Badge, Button, HoverHint, Modal, ToastStack } from './ui/Primitives';
@@ -120,6 +120,64 @@ function MenuGlyph({ open }: { open: boolean }) {
   );
 }
 
+function NetworkModeToggle({
+  networkMode,
+  onChange,
+  fullWidth = false,
+}: {
+  networkMode: NetworkMode;
+  onChange: (mode: NetworkMode) => void;
+  fullWidth?: boolean;
+}) {
+  const isTestnet = networkMode === 'testnet';
+  const isSandbox = networkMode === 'sandbox';
+
+  return (
+    <div
+      role="group"
+      aria-label="Network mode"
+      className={`inline-flex items-center rounded-lg border border-[#E6E5DF] bg-[#F3F2EE] p-0.5 ${
+        fullWidth ? 'w-full' : ''
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => onChange('testnet')}
+        aria-pressed={isTestnet}
+        className={`pressable inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors cursor-pointer ${
+          fullWidth ? 'flex-1' : ''
+        } ${
+          isTestnet
+            ? 'bg-white text-[#065F46] shadow-xs font-semibold'
+            : 'font-medium text-[#6B6B68] hover:text-[#111111]'
+        }`}
+      >
+        {isTestnet && (
+          <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" aria-hidden="true" />
+        )}
+        <span>Testnet</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => onChange('sandbox')}
+        aria-pressed={isSandbox}
+        className={`pressable inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors cursor-pointer ${
+          fullWidth ? 'flex-1' : ''
+        } ${
+          isSandbox
+            ? 'bg-white text-[#92400E] shadow-xs font-semibold'
+            : 'font-medium text-[#6B6B68] hover:text-[#111111]'
+        }`}
+      >
+        {isSandbox && (
+          <span className="h-1.5 w-1.5 rounded-full bg-[#D97706]" aria-hidden="true" />
+        )}
+        <span>Sandbox</span>
+      </button>
+    </div>
+  );
+}
+
 export function Layout({ children }: { children: React.ReactNode }) {
   const {
     activeView,
@@ -160,6 +218,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
   };
 
   const vaultShortId = formatAddress(protocolConfig.omnibusVaultId, 4, 4);
+  const isLiveSigner =
+    wallet.provider === 'varial' || wallet.provider === 'testnet-burner';
+  const showConnectedWalletPill =
+    wallet.connected &&
+    Boolean(wallet.publicKey) &&
+    (networkMode === 'sandbox' || isLiveSigner);
+  const showConnectSignerPill =
+    networkMode === 'testnet' &&
+    wallet.connected &&
+    Boolean(wallet.publicKey) &&
+    !isLiveSigner;
 
   return (
     <div className="min-h-[100dvh] flex flex-col bg-[#F7F6F3] text-[#111111]">
@@ -234,37 +303,26 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <HoverHint
               position="bottom"
               align="right"
-              title={networkMode === 'testnet' ? 'Live Stellar Testnet' : 'Interactive Sandbox'}
-              hint={
-                networkMode === 'testnet'
-                  ? 'Connected to live Stellar Testnet RPC (Protocol 30) with local fallback. Click to switch to Sandbox.'
-                  : 'Deterministic instant execution across all 6 treasury modules. Click to switch to Live Testnet.'
-              }
+              title="Testnet vs. Sandbox"
+              hint="Live Testnet reads and signs against real Stellar Soroban Protocol 30 RPC. Sandbox runs the pre-mainnet multi-dollar simulator."
+              className="hidden sm:inline-flex"
             >
-              <button
-                type="button"
-                onClick={() =>
-                  setNetworkMode(networkMode === 'sandbox' ? 'testnet' : 'sandbox')
-                }
-                aria-label={`Environment: ${networkMode === 'testnet' ? 'Testnet' : 'Sandbox'}. Click to switch.`}
-                className="pressable inline-flex items-center gap-1.5 h-8 rounded-lg border border-[#E6E5DF] bg-[#F7F6F3] px-2.5 text-xs font-medium text-[#111111] hover:border-[#CFCFC8] hover:bg-[#F2F1EC] cursor-pointer"
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    networkMode === 'testnet' ? 'bg-[#059669]' : 'bg-[#D97706]'
-                  }`}
-                  aria-hidden="true"
-                />
-                <span>{networkMode === 'testnet' ? 'Testnet' : 'Sandbox'}</span>
-              </button>
+              <NetworkModeToggle
+                networkMode={networkMode}
+                onChange={setNetworkMode}
+              />
             </HoverHint>
 
-            {wallet.connected && wallet.publicKey ? (
+            {showConnectedWalletPill && wallet.publicKey ? (
               <HoverHint
                 position="bottom"
                 align="right"
-                title="Connected Stellar Signer"
-                hint="Inspect balances, switch between Varial / MetaMask Stellar Snap / Demo signer, or disconnect."
+                title={
+                  networkMode === 'testnet'
+                    ? 'Connected Live Testnet Signer'
+                    : 'Connected Stellar Signer'
+                }
+                hint="Inspect balances, switch between Varial / Friendbot Testnet Wallet / MetaMask Stellar Snap / Demo signer, or disconnect."
               >
                 <button
                   type="button"
@@ -278,12 +336,29 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   </span>
                 </button>
               </HoverHint>
+            ) : showConnectSignerPill ? (
+              <HoverHint
+                position="bottom"
+                align="right"
+                title="Live Testnet Signer Required"
+                hint="Demo Signer is sandbox-only. Connect Varial Wallet or create a 1-click Friendbot Testnet Wallet to sign live Soroban transactions."
+              >
+                <button
+                  type="button"
+                  onClick={() => setWalletModalOpen(true)}
+                  aria-label="Connect live Testnet signer"
+                  className="pressable inline-flex items-center gap-2 h-8 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 text-xs font-medium text-[#92400E] hover:border-[#FCD34D] hover:bg-[#FEF3C7]/70 cursor-pointer"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#D97706]" aria-hidden="true" />
+                  <span>Connect Signer</span>
+                </button>
+              </HoverHint>
             ) : (
               <HoverHint
                 position="bottom"
                 align="right"
                 title="Connect Stellar Wallet"
-                hint="Sign in with Varial Wallet, MetaMask Stellar Snap, or the pre-funded institutional demo signer."
+                hint="Sign in with Varial Wallet, a 1-click Friendbot Testnet Wallet, MetaMask Stellar Snap, or the demo signer."
               >
                 <Button
                   variant="primary"
@@ -311,8 +386,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
         {mobileNavOpen && (
           <nav
             aria-label="Mobile treasury navigation"
-            className="md:hidden border-t border-[#E6E5DF] bg-white px-6 py-3"
+            className="md:hidden border-t border-[#E6E5DF] bg-white px-6 py-3 space-y-3"
           >
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-[#8A8A84]">
+                Network
+              </span>
+              <NetworkModeToggle
+                networkMode={networkMode}
+                onChange={setNetworkMode}
+              />
+            </div>
             <div className="grid grid-cols-2 gap-1.5">
               {NAV_ITEMS.map((item) => {
                 const isActive = activeView === item.id;

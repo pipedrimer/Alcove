@@ -106,6 +106,12 @@ const EXECUTION_PROOFS = [
     result: 'Normal feeds restored; auto-sweeps re-armed',
     txHash: '3f4808eea234efb535bdf23a9eb247b44f7976dc907ef1db97b82cf83f5ec90c',
   },
+  {
+    num: '07',
+    action: 'Browser-Signed Live W... Deposit',
+    result: '5 XLM deposited straight from Web UI (Friendbot wallet → ledger #6337834)',
+    txHash: 'a2d72d48e9fd298f91b1d07ef2ca88a092bf7c11ef4889e47e881be45d65e28e',
+  },
 ] as const;
 
 const PRESET_MUX_IDS: ReadonlyArray<{ label: string; value: string }> = [
@@ -425,7 +431,7 @@ stellar contract invoke \\
               </p>
             </div>
             <span className="inline-flex items-center rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-xs font-medium text-[#1D4ED8]">
-              6 Confirmed Txs
+              {EXECUTION_PROOFS.length} Confirmed Txs
             </span>
           </div>
 
@@ -448,15 +454,21 @@ stellar contract invoke \\
                     </td>
                     <td className="py-3.5 px-3 text-xs text-[#5C5C58]">{proof.result}</td>
                     <td className="py-3.5 pl-3 text-right whitespace-nowrap">
-                      <a
-                        href={`${protocolConfig.stellarExpertBase}/tx/${proof.txHash}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-mono text-xs font-medium text-[#1D4ED8] hover:underline"
-                      >
-                        View Tx
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      </a>
+                      <div className="inline-flex items-center justify-end gap-2.5">
+                        <CopyChip
+                          value={proof.txHash}
+                          display={formatAddress(proof.txHash, 6, 4)}
+                        />
+                        <a
+                          href={`${protocolConfig.stellarExpertBase}/tx/${proof.txHash}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-mono text-xs font-medium text-[#1D4ED8] hover:underline"
+                        >
+                          View Tx
+                          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        </a>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -699,35 +711,48 @@ stellar contract invoke \\
             </div>
           </HoverHint>
 
-          <HoverHint
-            title="Omnibus Vault Contract Hash"
-            hint="The 32-byte Soroban contract address of the shared OmnibusVault where all incoming W... funds settle."
-            position="top"
-            align="center"
-            className="w-full h-full"
-          >
-            <div className="h-full w-full rounded-xl border border-[#E6E5DF] bg-[#F5F4F0] p-4">
-              <div className="text-[11px] font-medium text-[#5C5C58]">
+          <div className="h-full w-full rounded-xl border border-[#E6E5DF] bg-[#F5F4F0] p-4">
+            <HoverHint
+              title="Omnibus Vault Contract Hash"
+              hint="The 32-byte Soroban contract address of the shared OmnibusVault where all incoming W... funds settle."
+              position="top"
+              align="center"
+            >
+              <span className="cursor-help text-[11px] font-medium text-[#5C5C58] underline decoration-dotted decoration-[#8A8A84] underline-offset-2">
                 Bytes 1–32 · 32-Byte Vault Hash
-              </div>
-              <div
-                className="mt-2 font-mono text-sm font-semibold text-[#111111] truncate"
-                title={breakdown.valid ? breakdown.contractId : undefined}
-              >
-                {breakdown.valid ? formatAddress(breakdown.contractId, 7, 6) : '—'}
-              </div>
-              <div
-                className="mt-1.5 font-mono text-[11px] text-[#8A8A84] truncate"
-                title={breakdown.contractHashHex ? `0x${breakdown.contractHashHex}` : undefined}
-              >
-                {breakdown.contractHashHex ? `0x${breakdown.contractHashHex.slice(0, 16)}…` : '—'}
-              </div>
+              </span>
+            </HoverHint>
+            <div className="mt-2">
+              {breakdown.valid ? (
+                <CopyChip
+                  value={breakdown.contractId}
+                  display={formatAddress(breakdown.contractId, 7, 6)}
+                  className="bg-white/90 text-xs font-semibold"
+                />
+              ) : (
+                <span className="font-mono text-sm font-semibold text-[#111111]">—</span>
+              )}
             </div>
-          </HoverHint>
+            <div className="mt-1.5">
+              {breakdown.contractHashHex ? (
+                <CopyChip
+                  value={`0x${breakdown.contractHashHex}`}
+                  display={`0x${breakdown.contractHashHex.slice(0, 14)}…`}
+                  className="bg-white/90 text-[10.5px] text-[#5C5C58]"
+                />
+              ) : (
+                <span className="font-mono text-[11px] text-[#8A8A84]">—</span>
+              )}
+            </div>
+          </div>
 
           <HoverHint
             title="Sub-Account Mux ID (u64)"
-            hint="An 8-byte big-endian unsigned integer that tags which virtual customer sub-account receives the deposit—no new contract needed."
+            hint={
+              breakdown.valid
+                ? `8-byte big-endian u64 tag (#${breakdown.muxIdDecimal} · ${breakdown.muxIdHex}) routing deposits without deploying a new contract.`
+                : 'An 8-byte big-endian unsigned integer that tags which virtual customer sub-account receives the deposit—no new contract needed.'
+            }
             position="top"
             align="center"
             className="w-full h-full"
@@ -746,7 +771,7 @@ stellar contract invoke \\
               >
                 #{breakdown.valid ? breakdown.muxIdDecimal : '—'}
               </div>
-              <div className="mt-1 font-mono text-[11px] text-[#5C5C58] truncate">
+              <div className="mt-1 font-mono text-[11px] text-[#5C5C58] break-all">
                 {breakdown.valid ? breakdown.muxIdHex : '—'}
               </div>
             </div>

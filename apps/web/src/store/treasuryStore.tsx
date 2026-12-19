@@ -25,10 +25,13 @@ import {
   INITIAL_WALLET_STATE,
 } from '../lib/wallet';
 import {
+  fetchLiveOracleReport,
+  fetchLiveSubAccountValues,
   fetchLiveVaultMetrics,
   submitLiveDepositMuxed,
   submitLiveHarvestYield,
   submitLiveSweep,
+  type LiveOracleReport,
   type LiveTxResult,
   type LiveVaultMetrics,
 } from '../lib/sorobanTestnet';
@@ -50,6 +53,16 @@ interface SeedAccountSpec {
 const INITIAL_SHARE_INDEX = 1.041826;
 
 const SEED_ACCOUNTS: SeedAccountSpec[] = [
+  {
+    muxId: '1001',
+    label: 'Live Testnet Primary Vault #1001',
+    customerRef: 'TESTNET-LIVE-1001',
+    asset: 'USDC',
+    principalUsdc: 0,
+    sourceChannel: 'native-stellar',
+    depositCount: 1,
+    minutesAgo: 2,
+  },
   {
     muxId: '100001',
     label: 'Northstar Payroll Escrow',
@@ -155,7 +168,7 @@ function buildInitialAccounts(contractId: string, shareIndex: number): VirtualAc
       totalValueUsdc,
       createdAt,
       lastActivityAt,
-      status: spec.principalUsdc > 0 ? 'active' : 'idle',
+      status: spec.principalUsdc > 0 || spec.muxId === '1001' ? 'active' : 'idle',
       depositCount: spec.depositCount,
       sourceChannel: spec.sourceChannel,
       deployCostUsd: 0,
@@ -331,16 +344,19 @@ function buildInitialYieldHistory(): YieldHistoryPoint[] {
 
 function buildInitialEvents(accounts: VirtualAccount[]): SettlementEvent[] {
   const now = Date.now();
+  const northstar = accounts.find((a) => a.muxId === '100001') ?? accounts[0];
+  const meridian = accounts.find((a) => a.muxId === '100002') ?? accounts[1] ?? accounts[0];
+  const solstice = accounts.find((a) => a.muxId === '100007') ?? accounts[6] ?? accounts[0];
   return [
     {
       id: 'evt-1',
       timestamp: new Date(now - 2 * 60_000).toISOString(),
       type: 'cctp_inbound',
       title: 'CCTP Domain 27 Auto-Settlement',
-      subtitle: `Base Sepolia → ${accounts[0].label} (0 XLM / 0 Trustlines)`,
+      subtitle: `Base Sepolia → ${northstar.label} (0 XLM / 0 Trustlines)`,
       amountUsdc: 85_000,
-      wAddress: accounts[0].wAddress,
-      muxId: accounts[0].muxId,
+      wAddress: northstar.wAddress,
+      muxId: northstar.muxId,
       txHash: randomHexHash(64),
       network: 'sandbox',
       status: 'finalized',
@@ -361,10 +377,10 @@ function buildInitialEvents(accounts: VirtualAccount[]): SettlementEvent[] {
       timestamp: new Date(now - 24 * 60_000).toISOString(),
       type: 'deposit',
       title: 'Native Stellar CAP-0084 Payment',
-      subtitle: `${accounts[1].label} credited via W... mux routing`,
+      subtitle: `${meridian.label} credited via W... mux routing`,
       amountUsdc: 45_000,
-      wAddress: accounts[1].wAddress,
-      muxId: accounts[1].muxId,
+      wAddress: meridian.wAddress,
+      muxId: meridian.muxId,
       txHash: randomHexHash(64),
       network: 'sandbox',
       status: 'finalized',
@@ -386,8 +402,8 @@ function buildInitialEvents(accounts: VirtualAccount[]): SettlementEvent[] {
       type: 'spawn',
       title: 'Zero-Deploy Factory Batch',
       subtitle: 'Provisioned 8 CAP-0084 W... accounts at $0.00 gas (saved $100.00)',
-      wAddress: accounts[6].wAddress,
-      muxId: accounts[6].muxId,
+      wAddress: solstice.wAddress,
+      muxId: solstice.muxId,
       txHash: randomHexHash(64),
       network: 'sandbox',
       status: 'finalized',
@@ -397,6 +413,8 @@ function buildInitialEvents(accounts: VirtualAccount[]): SettlementEvent[] {
 
 function buildInitialCctpTransfers(accounts: VirtualAccount[]): CctpTransfer[] {
   const now = Date.now();
+  const northstar = accounts.find((a) => a.muxId === '100001') ?? accounts[0];
+  const helios = accounts.find((a) => a.muxId === '100003') ?? accounts[2] ?? accounts[0];
   return [
     {
       id: 'cctp-seed-1',
@@ -406,9 +424,9 @@ function buildInitialCctpTransfers(accounts: VirtualAccount[]): CctpTransfer[] {
       txHashBase: `0x${randomHexHash(64)}`,
       irisAttestationId: `iris_att_${randomHexHash(16)}`,
       stellarTxHash: randomHexHash(64),
-      recipientMuxId: accounts[0].muxId,
-      recipientWAddress: accounts[0].wAddress,
-      recipientLabel: accounts[0].label,
+      recipientMuxId: northstar.muxId,
+      recipientWAddress: northstar.wAddress,
+      recipientLabel: northstar.label,
       amountUsdc: 85_000,
       stage: 'swept',
       progress: 100,
@@ -425,9 +443,9 @@ function buildInitialCctpTransfers(accounts: VirtualAccount[]): CctpTransfer[] {
       txHashBase: `0x${randomHexHash(64)}`,
       irisAttestationId: `iris_att_${randomHexHash(16)}`,
       stellarTxHash: randomHexHash(64),
-      recipientMuxId: accounts[2].muxId,
-      recipientWAddress: accounts[2].wAddress,
-      recipientLabel: accounts[2].label,
+      recipientMuxId: helios.muxId,
+      recipientWAddress: helios.wAddress,
+      recipientLabel: helios.label,
       amountUsdc: 64_800,
       stage: 'swept',
       progress: 100,
@@ -450,6 +468,8 @@ export interface TreasuryContextValue {
   lastSyncedAt: string;
   protocolConfig: ProtocolConfig;
   liveVaultMetrics: LiveVaultMetrics | null;
+  liveOracleReport: LiveOracleReport | null;
+  liveSubAccountBalancesXlm: Record<string, number>;
   liveTxPending: boolean;
   lastLiveTx: (LiveTxResult & { action: string }) | null;
   refreshLiveVaultMetrics: () => Promise<void>;
@@ -522,6 +542,8 @@ export function TreasuryProvider({ children }: { children: React.ReactNode }) {
   const [testnetLedger, setTestnetLedger] = useState<number | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string>(() => new Date().toISOString());
   const [liveVaultMetrics, setLiveVaultMetrics] = useState<LiveVaultMetrics | null>(null);
+  const [liveOracleReport, setLiveOracleReport] = useState<LiveOracleReport | null>(null);
+  const [liveSubAccountBalancesXlm, setLiveSubAccountBalancesXlm] = useState<Record<string, number>>({});
   const [liveTxPending, setLiveTxPending] = useState(false);
   const [lastLiveTx, setLastLiveTx] = useState<(LiveTxResult & { action: string }) | null>(null);
 
@@ -699,13 +721,23 @@ export function TreasuryProvider({ children }: { children: React.ReactNode }) {
     [pushToast]
   );
 
+  const topMuxIdsKey = ['1001', ...accounts.slice(0, 10).map((a) => a.muxId)].join(',');
+
   const refreshLiveVaultMetrics = useCallback(async () => {
-    const metrics = await fetchLiveVaultMetrics(
-      protocolConfig.omnibusVaultId,
-      protocolConfig.rpcUrl
-    );
+    const muxIds = Array.from(new Set(topMuxIdsKey.split(',').filter(Boolean)));
+    const [metrics, oracleReport, subAccountValues] = await Promise.all([
+      fetchLiveVaultMetrics(protocolConfig.omnibusVaultId, protocolConfig.rpcUrl),
+      fetchLiveOracleReport(protocolConfig.oracleGuardId, protocolConfig.rpcUrl),
+      fetchLiveSubAccountValues(protocolConfig.omnibusVaultId, muxIds, protocolConfig.rpcUrl),
+    ]);
     if (metrics) {
       setLiveVaultMetrics(metrics);
+    }
+    if (oracleReport) {
+      setLiveOracleReport(oracleReport);
+    }
+    if (Object.keys(subAccountValues).length > 0) {
+      setLiveSubAccountBalancesXlm((prev) => ({ ...prev, ...subAccountValues }));
     }
     if (wallet.connected && wallet.publicKey && wallet.provider !== 'demo') {
       const xlm = await fetchHorizonXlmBalance(wallet.publicKey);
@@ -713,7 +745,15 @@ export function TreasuryProvider({ children }: { children: React.ReactNode }) {
         setWallet((prev) => ({ ...prev, xlmBalance: xlm }));
       }
     }
-  }, [protocolConfig.omnibusVaultId, protocolConfig.rpcUrl, wallet.connected, wallet.provider, wallet.publicKey]);
+  }, [
+    protocolConfig.omnibusVaultId,
+    protocolConfig.oracleGuardId,
+    protocolConfig.rpcUrl,
+    topMuxIdsKey,
+    wallet.connected,
+    wallet.provider,
+    wallet.publicKey,
+  ]);
 
   useEffect(() => {
     void refreshLiveVaultMetrics();
@@ -1517,6 +1557,8 @@ export function TreasuryProvider({ children }: { children: React.ReactNode }) {
       lastSyncedAt,
       protocolConfig,
       liveVaultMetrics,
+      liveOracleReport,
+      liveSubAccountBalancesXlm,
       liveTxPending,
       lastLiveTx,
       refreshLiveVaultMetrics,
@@ -1562,6 +1604,8 @@ export function TreasuryProvider({ children }: { children: React.ReactNode }) {
       lastSyncedAt,
       protocolConfig,
       liveVaultMetrics,
+      liveOracleReport,
+      liveSubAccountBalancesXlm,
       liveTxPending,
       lastLiveTx,
       refreshLiveVaultMetrics,

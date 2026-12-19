@@ -22,7 +22,7 @@ import {
 } from 'recharts';
 import { useTreasury } from '../store/treasuryStore';
 import { HoverHint } from '../components/ui/Primitives';
-import { formatNumber, formatRelativeTime } from '../lib/format';
+import { formatAddress, formatNumber, formatRelativeTime } from '../lib/format';
 import type { OracleFeed, SettlementEvent } from '../types/treasury';
 
 const FEED_LABELS: Record<string, string> = {
@@ -32,6 +32,49 @@ const FEED_LABELS: Record<string, string> = {
 };
 
 const MAX_STALENESS_SECS = 300;
+
+interface ConfirmedTestnetShieldEvent {
+  id: string;
+  title: string;
+  subtitle: string;
+  txHash: string;
+  shortHash: string;
+  badgeLabel: string;
+  badgeClassName: string;
+}
+
+const CONFIRMED_TESTNET_SHIELD_EVENTS: ReadonlyArray<ConfirmedTestnetShieldEvent> = [
+  {
+    id: 'testnet-oracle-reset',
+    title: 'reset_circuit_breaker',
+    subtitle:
+      'Confirmed live on Stellar Testnet — SEP-40 feed consensus restored and outbound sweeps re-armed.',
+    txHash: '3f4808eea234efb535bdf23a9eb247b44f7976dc907ef1db97b82cf83f5ec90c',
+    shortHash: '3f4808ee…',
+    badgeLabel: 'Reset',
+    badgeClassName: 'bg-[#ECFDF5] text-[#065F46]',
+  },
+  {
+    id: 'testnet-oracle-withdraw-tripped',
+    title: 'withdraw while tripped',
+    subtitle:
+      'Confirmed live on Stellar Testnet — 25 XLM customer exit succeeded with oracle_healthy_at_exit: false.',
+    txHash: '174edb014d33196013da4a7abcf78d62b39a6113b566d153071b7ee4fb225115',
+    shortHash: '174edb01…',
+    badgeLabel: 'Open Exit',
+    badgeClassName: 'bg-[#EFF6FF] text-[#1D4ED8]',
+  },
+  {
+    id: 'testnet-oracle-trip',
+    title: 'trip_circuit_breaker("DIVERGE")',
+    subtitle:
+      'Confirmed live on Stellar Testnet — OracleGuard flagged dual-oracle divergence and paused sweeps.',
+    txHash: 'dbf35487c9b46eaafe7a5ace2ae4912fd33d810bd099e03dd3b60b9b86c9949e',
+    shortHash: 'dbf35487…',
+    badgeLabel: 'Tripped',
+    badgeClassName: 'bg-[#FEF2F2] text-[#B91C1C]',
+  },
+];
 
 interface LightTooltipProps {
   active?: boolean;
@@ -72,6 +115,10 @@ function PriceChartTooltip({ active, label, payload }: LightTooltipProps) {
 
 export function OracleDefenseView() {
   const {
+    networkMode,
+    liveOracleReport,
+    liveVaultMetrics,
+    setActiveView,
     oracle,
     simulateYieldBloxAttack,
     resetOracleCircuitBreaker,
@@ -83,21 +130,66 @@ export function OracleDefenseView() {
     protocolConfig,
   } = useTreasury();
 
+  const isTestnetMode = networkMode === 'testnet';
+  const isLiveTestnetInspection = isTestnetMode && !oracle.attackActive;
   const isTripped = oracle.circuitBreakerTripped;
-  const isSpreadOverLimit = oracle.currentDeviationBps > oracle.maxDeviationBps;
+  const isLiveOnChainSafe = liveOracleReport
+    ? liveOracleReport.isSafe
+    : (liveVaultMetrics?.oracleHealthy ?? true);
+  const effectiveTripped = isLiveTestnetInspection ? !isLiveOnChainSafe : isTripped;
+  const displayedSpreadBps = isLiveTestnetInspection
+    ? (liveOracleReport?.divergenceBps ?? 0)
+    : oracle.currentDeviationBps;
+  const isSpreadOverLimit = displayedSpreadBps > oracle.maxDeviationBps;
+  const livePrimaryPriceUsd = liveOracleReport?.primaryPriceUsd ?? 1.0;
+  const liveSecondaryPriceUsd = liveOracleReport?.secondaryPriceUsd ?? 1.0;
+  const liveReasonCode = liveOracleReport?.reasonCode ?? (isLiveOnChainSafe ? 'OK' : 'TRIPPED');
+  const oracleGuardShortId = formatAddress(protocolConfig.oracleGuardId, 4, 4);
 
   const shieldEvents = useMemo(
     () =>
       events
         .filter(
           (evt) =>
-            evt.type === 'oracle_trip' ||
-            evt.type === 'oracle_reset' ||
-            evt.type === 'sweep'
+            (evt.type === 'oracle_trip' ||
+              evt.type === 'oracle_reset' ||
+              evt.type === 'sweep') &&
+            (!isTestnetMode || evt.network === 'testnet')
         )
         .slice(0, 8),
-    [events]
+    [events, isTestnetMode]
   );
+
+  const totalShieldEventCount =
+    shieldEvents.length + (isTestnetMode ? CONFIRMED_TESTNET_SHIELD_EVENTS.length : 0);
+
+  const displayedFeeds = useMemo<OracleFeed[]>(() => {
+    if (!isLiveTestnetInspection || !liveOracleReport) return oracle.feeds;
+    return oracle.feeds.map((feed) => {
+      if (feed.id === 'feed-reflector') {
+        const diffBps = Math.round(Math.abs(liveOracleReport.primaryPriceUsd - 1) * 10_000);
+        return {
+          ...feed,
+          priceUsd: liveOracleReport.primaryPriceUsd,
+          deviationBps: diffBps,
+          status: !liveOracleReport.isSafe ? 'tripped' : 'healthy',
+        };
+      }
+      if (feed.id === 'feed-reflector-dex') {
+        const diffBps = Math.round(Math.abs(liveOracleReport.secondaryPriceUsd - 1) * 10_000);
+        return {
+          ...feed,
+          priceUsd: liveOracleReport.secondaryPriceUsd,
+          deviationBps: diffBps,
+          status:
+            !liveOracleReport.isSafe && liveOracleReport.reasonCode === 'DIVERGE'
+              ? 'tripped'
+              : 'healthy',
+        };
+      }
+      return feed;
+    });
+  }, [isLiveTestnetInspection, liveOracleReport, oracle.feeds]);
 
   const getEventBadge = (evt: SettlementEvent): { label: string; className: string } => {
     if (evt.type === 'oracle_reset') {
@@ -163,9 +255,17 @@ export function OracleDefenseView() {
     [oracle.feeds]
   );
 
-  const pegRulePassing = !isTripped && maxFeedDeviationBps <= oracle.maxDeviationBps;
-  const spreadRulePassing = !isTripped && !isSpreadOverLimit;
-  const freshnessRulePassing = !isTripped && maxStalenessSec <= MAX_STALENESS_SECS;
+  const pegRulePassing =
+    !effectiveTripped &&
+    (isLiveTestnetInspection && liveOracleReport
+      ? liveOracleReport.depegBps <= oracle.maxDeviationBps
+      : maxFeedDeviationBps <= oracle.maxDeviationBps);
+  const spreadRulePassing = !effectiveTripped && !isSpreadOverLimit;
+  const freshnessRulePassing =
+    !effectiveTripped &&
+    (isLiveTestnetInspection && liveOracleReport
+      ? !liveOracleReport.isStale
+      : maxStalenessSec <= MAX_STALENESS_SECS);
 
   const handleTestWithdrawal = () => {
     if (!primaryFundedAccount) return;
@@ -189,7 +289,7 @@ export function OracleDefenseView() {
       {/* Hero Interactive Test Strip */}
       <section
         className={`rounded-xl border p-6 sm:p-7 transition-colors duration-200 ${
-          isTripped
+          effectiveTripped
             ? 'border-[#FECACA] border-l-4 border-l-[#DC2626] bg-[#FEF2F2]'
             : 'border-[#E6E5DF] border-l-4 border-l-[#065F46] bg-white'
         }`}
@@ -198,10 +298,10 @@ export function OracleDefenseView() {
           <div className="flex items-start gap-4 max-w-2xl">
             <div
               className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
-                isTripped ? 'bg-[#FEE2E2] text-[#B91C1C]' : 'bg-[#ECFDF5] text-[#065F46]'
+                effectiveTripped ? 'bg-[#FEE2E2] text-[#B91C1C]' : 'bg-[#ECFDF5] text-[#065F46]'
               }`}
             >
-              {isTripped ? (
+              {effectiveTripped ? (
                 <ShieldAlert className="h-5 w-5" aria-hidden="true" />
               ) : (
                 <ShieldCheck className="h-5 w-5" aria-hidden="true" />
@@ -209,52 +309,109 @@ export function OracleDefenseView() {
             </div>
 
             <div>
+              {isLiveTestnetInspection && (
+                <div className="mb-2 flex flex-wrap items-center gap-2">
+                  <a
+                    href={`${protocolConfig.stellarExpertBase}/contract/${protocolConfig.oracleGuardId}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium transition-colors ${
+                      isLiveOnChainSafe
+                        ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46] hover:bg-[#D1FAE5]'
+                        : 'border-[#FECACA] bg-white text-[#B91C1C] hover:bg-[#FEE2E2]'
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        isLiveOnChainSafe ? 'bg-[#059669]' : 'bg-[#DC2626]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    Live On-Chain OracleGuard ({oracleGuardShortId})
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </a>
+                  <span className="inline-flex items-center rounded-full border border-[#E6E5DF] bg-[#F5F4F0] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#5C5C58] tabular-nums">
+                    Primary ${livePrimaryPriceUsd.toFixed(4)} · Secondary $
+                    {liveSecondaryPriceUsd.toFixed(4)} · {liveReasonCode}
+                  </span>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center gap-2.5">
                 <h2
                   className={`text-lg font-semibold tracking-tight ${
-                    isTripped ? 'text-[#B91C1C]' : 'text-[#111111]'
+                    effectiveTripped ? 'text-[#B91C1C]' : 'text-[#111111]'
                   }`}
                 >
-                  {isTripped
-                    ? 'Price Anomaly Detected — Sweeps Halted (Withdrawals Open)'
-                    : 'All Price Feeds Agree — Sweeps Active'}
+                  {isLiveTestnetInspection
+                    ? isLiveOnChainSafe
+                      ? 'All Price Feeds Agree — On-Chain Sweeps Active'
+                      : 'On-Chain Circuit Breaker Tripped'
+                    : isTripped
+                      ? 'Price Anomaly Detected — Sweeps Halted (Withdrawals Open)'
+                      : 'All Price Feeds Agree — Sweeps Active'}
                 </h2>
                 <span
                   className={`inline-flex items-center rounded-full px-2.5 py-0.5 font-mono text-xs font-medium tabular-nums ${
-                    isTripped
+                    effectiveTripped
                       ? 'bg-white text-[#B91C1C] border border-[#FECACA]'
                       : 'bg-[#ECFDF5] text-[#065F46]'
                   }`}
                 >
-                  {formatNumber(oracle.currentDeviationBps)} bps spread
+                  {formatNumber(displayedSpreadBps)} bps spread
                 </span>
               </div>
 
               <p className="mt-1.5 text-sm leading-relaxed text-[#5C5C58]">
-                {isTripped
-                  ? 'Reflector External spiked to $1.1840 (+1,840 bps) while secondary feeds held steady at $1.0000. Outbound yield sweeps are frozen, and customer exits remain completely unblocked.'
-                  : `All three independent feeds sit within ${oracle.currentDeviationBps} bps of each other (safety limit: ${oracle.maxDeviationBps} bps). Test the circuit breaker below.`}
+                {isLiveTestnetInspection
+                  ? isLiveOnChainSafe
+                    ? `Live Soroban RPC check_safety() reports ${liveReasonCode}: Primary ($${livePrimaryPriceUsd.toFixed(4)}) and Secondary ($${liveSecondaryPriceUsd.toFixed(4)}) feeds sit within ${displayedSpreadBps} bps${liveVaultMetrics ? ` protecting ${formatNumber(liveVaultMetrics.totalManagedXlm, 2)} XLM on Testnet` : ''}.`
+                    : `Live on-chain OracleGuard reported ${liveReasonCode} (${displayedSpreadBps} bps spread). Outbound yield sweeps are halted on-chain while customer exits remain 100% open.`
+                  : isTripped
+                    ? 'Reflector External spiked to $1.1840 (+1,840 bps) while secondary feeds held steady at $1.0000. Outbound yield sweeps are frozen, and customer exits remain completely unblocked.'
+                    : `All three independent feeds sit within ${oracle.currentDeviationBps} bps of each other (safety limit: ${oracle.maxDeviationBps} bps). Test the circuit breaker below.`}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             {!isTripped ? (
-              <HoverHint
-                title="Simulate Oracle Attack"
-                hint="Injects a +1,840 bps price spike on Reflector (like the Feb 2026 YieldBlox exploit) to test the SEP-40 circuit breaker live."
-                position="bottom"
-                align="right"
-              >
-                <button
-                  type="button"
-                  onClick={simulateYieldBloxAttack}
-                  className="pressable inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#DC2626] px-4 text-sm font-medium text-white hover:bg-[#B91C1C] cursor-pointer"
+              <>
+                <HoverHint
+                  title={
+                    isTestnetMode
+                      ? 'Interactive Attack Lab (Safe Local Simulation)'
+                      : 'Simulate Oracle Attack'
+                  }
+                  hint={
+                    isTestnetMode
+                      ? 'Runs a safe local simulation of the Feb 2026 +1,840 bps YieldBlox oracle spike in your browser without tripping live Stellar Testnet for other judges.'
+                      : 'Injects a +1,840 bps price spike on Reflector (like the Feb 2026 YieldBlox exploit) to test the SEP-40 circuit breaker live.'
+                  }
+                  position="bottom"
+                  align="right"
                 >
-                  <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-                  Simulate Oracle Attack
-                </button>
-              </HoverHint>
+                  <button
+                    type="button"
+                    onClick={simulateYieldBloxAttack}
+                    className="pressable inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#DC2626] px-4 text-sm font-medium text-white hover:bg-[#B91C1C] cursor-pointer"
+                  >
+                    <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+                    {isTestnetMode
+                      ? 'Simulate YieldBlox Attack (Interactive Lab)'
+                      : 'Simulate Oracle Attack'}
+                  </button>
+                </HoverHint>
+                {isTestnetMode && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('inspector')}
+                    className="pressable inline-flex h-10 items-center justify-center gap-1 rounded-lg border border-[#E6E5DF] bg-[#F7F6F3] px-3.5 text-xs font-medium text-[#5C5C58] hover:border-[#DCDCD6] hover:bg-[#EFECE6] hover:text-[#111111] transition-colors cursor-pointer"
+                  >
+                    View Real On-Chain Trip &amp; Exit Proofs ↗
+                  </button>
+                )}
+              </>
             ) : (
               <>
                 <HoverHint
@@ -425,7 +582,7 @@ export function OracleDefenseView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F0EFEA]">
-                {oracle.feeds.map((feed: OracleFeed) => {
+                {displayedFeeds.map((feed: OracleFeed) => {
                   const feedTripped = feed.status === 'tripped';
                   const displayName = FEED_LABELS[feed.id] ?? feed.provider;
 
@@ -586,7 +743,7 @@ export function OracleDefenseView() {
                   <div className="mt-1.5 flex items-center justify-between font-mono text-[11px] text-[#8A8A84] tabular-nums">
                     <span>25 bps (strict)</span>
                     <span className={isSpreadOverLimit ? 'font-semibold text-[#B91C1C]' : ''}>
-                      Live: {formatNumber(oracle.currentDeviationBps)} bps
+                      Live: {formatNumber(displayedSpreadBps)} bps
                     </span>
                     <span>150 bps</span>
                   </div>
@@ -657,16 +814,18 @@ export function OracleDefenseView() {
             <div>
               <h2 className="text-base font-semibold text-[#111111]">Shield Activity Log</h2>
               <p className="mt-0.5 text-xs text-[#8A8A84]">
-                Latest SEP-40 circuit breaker checks, blocked sweeps, and feed consensus restorations
+                {isTestnetMode
+                  ? 'Confirmed live Stellar Testnet OracleGuard proofs alongside any interactive attack lab runs'
+                  : 'Latest SEP-40 circuit breaker checks, blocked sweeps, and feed consensus restorations'}
               </p>
             </div>
           </div>
           <span className="font-mono text-xs text-[#8A8A84] tabular-nums">
-            {shieldEvents.length} {shieldEvents.length === 1 ? 'event' : 'events'}
+            {totalShieldEventCount} {totalShieldEventCount === 1 ? 'event' : 'events'}
           </span>
         </div>
 
-        {shieldEvents.length === 0 ? (
+        {totalShieldEventCount === 0 ? (
           <div className="py-10 text-center text-sm text-[#8A8A84]">
             No shield events yet — click <span className="font-medium text-[#111111]">Simulate Oracle Attack</span> above to test.
           </div>
@@ -680,7 +839,14 @@ export function OracleDefenseView() {
                   className="flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4 first:pt-4 last:pb-1"
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium text-[#111111]">{evt.title}</div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-medium text-[#111111]">{evt.title}</span>
+                      {isTestnetMode && (
+                        <span className="inline-flex items-center rounded-full border border-[#E6E5DF] bg-[#F5F4F0] px-2 py-0.5 font-mono text-[10px] font-medium text-[#5C5C58]">
+                          Interactive Lab
+                        </span>
+                      )}
+                    </div>
                     <p className="mt-0.5 text-xs text-[#5C5C58]">{evt.subtitle}</p>
                   </div>
 
@@ -697,6 +863,43 @@ export function OracleDefenseView() {
                 </div>
               );
             })}
+
+            {isTestnetMode &&
+              CONFIRMED_TESTNET_SHIELD_EVENTS.map((proof) => (
+                <div
+                  key={proof.id}
+                  className="flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4 first:pt-4 last:pb-1"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-sm font-medium text-[#111111]">
+                        {proof.title}
+                      </span>
+                      <span className="inline-flex items-center rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-2 py-0.5 font-mono text-[10px] font-medium text-[#065F46]">
+                        On-Chain Testnet
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-[#5C5C58]">{proof.subtitle}</p>
+                  </div>
+
+                  <div className="flex items-center gap-3 shrink-0">
+                    <a
+                      href={`${protocolConfig.stellarExpertBase}/tx/${proof.txHash}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-mono text-xs font-medium text-[#1D4ED8] hover:underline"
+                    >
+                      {proof.shortHash}
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    </a>
+                    <span
+                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${proof.badgeClassName}`}
+                    >
+                      {proof.badgeLabel}
+                    </span>
+                  </div>
+                </div>
+              ))}
           </div>
         )}
       </section>

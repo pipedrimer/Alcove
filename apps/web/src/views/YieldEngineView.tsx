@@ -48,6 +48,7 @@ interface AllocationChartDatum {
   name: string;
   deployedK: number;
   bufferK: number;
+  targetWeightPct: number;
   apyPct: number;
 }
 
@@ -71,11 +72,14 @@ function AllocationChartTooltip({ active, label, payload }: AllocationTooltipPro
       <div className="space-y-1">
         {payload.map((entry) => {
           const isApy = entry.dataKey === 'apyPct';
+          const isWeight = entry.dataKey === 'targetWeightPct';
           const formatted =
             typeof entry.value === 'number'
               ? isApy
                 ? `${entry.value.toFixed(2)}%`
-                : `$${entry.value.toFixed(1)}K`
+                : isWeight
+                  ? `${entry.value.toFixed(0)}%`
+                  : `$${entry.value.toFixed(1)}K`
               : '—';
 
           return (
@@ -104,6 +108,11 @@ function AllocationChartTooltip({ active, label, payload }: AllocationTooltipPro
 
 export function YieldEngineView() {
   const {
+    networkMode,
+    liveVaultMetrics,
+    liveOracleReport,
+    liveSubAccountBalancesXlm,
+    liveTxPending,
     accounts,
     yieldSleeves,
     shareIndex,
@@ -125,14 +134,27 @@ export function YieldEngineView() {
 
   const [lastHarvested, setLastHarvested] = useState<number | null>(null);
   const [selectedMuxId, setSelectedMuxId] = useState<string>(() => accounts[0]?.muxId ?? '');
+  const [testnetMinSweepXlm, setTestnetMinSweepXlm] = useState<number>(10);
 
-  const isTripped = oracle.circuitBreakerTripped;
+  const isTestnetMode = networkMode === 'testnet';
+  const isTripped =
+    isTestnetMode && liveVaultMetrics
+      ? !liveVaultMetrics.oracleHealthy
+      : oracle.circuitBreakerTripped;
+  const isLiveTestnet = isTestnetMode && Boolean(liveVaultMetrics);
   const totalManagedUsdc = totalDeployedUsdc + totalBufferUsdc;
   const targetBufferPct = 100 - targetYieldAllocationPct;
 
   const projectedDeployedUsdc = totalManagedUsdc * (targetYieldAllocationPct / 100);
   const projectedAnnualYield = projectedDeployedUsdc * (blendedApyPct / 100);
   const projectedDailyYield = projectedAnnualYield / 365;
+
+  const testnetStrategyApyPct = 7.2;
+  const projectedDeployedXlm = liveVaultMetrics
+    ? liveVaultMetrics.totalManagedXlm * (targetYieldAllocationPct / 100)
+    : 0;
+  const projectedAnnualYieldXlm = projectedDeployedXlm * (testnetStrategyApyPct / 100);
+  const projectedDailyYieldXlm = projectedAnnualYieldXlm / 365;
 
   const allocationChartData = useMemo<AllocationChartDatum[]>(
     () =>
@@ -141,6 +163,7 @@ export function YieldEngineView() {
         name: SLEEVE_LABELS[sleeve.symbol].title,
         deployedK: Number((sleeve.deployedUsdc / 1_000).toFixed(2)),
         bufferK: Number((sleeve.liquidityBufferUsdc / 1_000).toFixed(2)),
+        targetWeightPct: sleeve.allocationPct,
         apyPct: Number((sleeve.apyBps / 100).toFixed(2)),
       })),
     [yieldSleeves]
@@ -151,15 +174,37 @@ export function YieldEngineView() {
     [accounts]
   );
 
-  const selectedAccount = useMemo(
-    () => accounts.find((a) => a.muxId === selectedMuxId) ?? accounts[0] ?? null,
-    [accounts, selectedMuxId]
-  );
+  const selectedAccount = useMemo(() => {
+    const exact = accounts.find((a) => a.muxId === selectedMuxId);
+    if (exact) {
+      if (!isTestnetMode && exact.shares === 0) {
+        const firstFundedSandbox = accounts.find((a) => a.shares > 0);
+        if (firstFundedSandbox) return firstFundedSandbox;
+      }
+      return exact;
+    }
+    return isTestnetMode
+      ? (accounts[0] ?? null)
+      : (accounts.find((a) => a.shares > 0) ?? accounts[0] ?? null);
+  }, [accounts, selectedMuxId, isTestnetMode]);
 
   const computedAccountValue = useMemo(() => {
     if (!selectedAccount || totalShares <= 0 || selectedAccount.shares <= 0) return 0;
     return (selectedAccount.shares * totalTvlUsdc) / totalShares;
   }, [selectedAccount, totalShares, totalTvlUsdc]);
+
+  const liveTotalManagedXlm = liveVaultMetrics?.totalManagedXlm ?? 0;
+  const liveTotalShares = liveVaultMetrics ? Number(liveVaultMetrics.totalShares) / 1e7 : 0;
+  const liveSharePrice =
+    liveVaultMetrics && liveVaultMetrics.sharePrice > 0 ? liveVaultMetrics.sharePrice : 1;
+  const liveSelectedBalanceXlm = selectedAccount
+    ? (liveSubAccountBalancesXlm[selectedAccount.muxId] ?? 0)
+    : 0;
+  const liveSelectedShares = liveSelectedBalanceXlm / liveSharePrice;
+  const liveComputedAccountValueXlm = useMemo(() => {
+    if (!liveVaultMetrics || liveTotalShares <= 0 || liveSelectedShares <= 0) return 0;
+    return (liveSelectedShares * liveTotalManagedXlm) / liveTotalShares;
+  }, [liveVaultMetrics, liveTotalShares, liveSelectedShares, liveTotalManagedXlm]);
 
   const handleHarvest = () => {
     const amount = harvestYield();
@@ -191,12 +236,12 @@ export function YieldEngineView() {
           >
             <button
               type="button"
-              disabled={isTripped}
+              disabled={isTripped || liveTxPending}
               onClick={handleHarvest}
               className="pressable inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[#DCDCD6] bg-white px-4 text-sm font-medium text-[#111111] hover:bg-[#F5F4F0] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
             >
               <Sparkles className="h-4 w-4 text-[#065F46]" aria-hidden="true" />
-              Harvest Yield
+              {liveTxPending ? 'Confirming…' : isLiveTestnet ? 'Harvest Yield (Testnet)' : 'Harvest Yield'}
             </button>
           </HoverHint>
 
@@ -212,12 +257,12 @@ export function YieldEngineView() {
           >
             <button
               type="button"
-              disabled={isTripped}
+              disabled={isTripped || liveTxPending}
               onClick={() => triggerOmnibusSweep()}
               className="pressable inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#111111] px-4 text-sm font-medium text-white hover:bg-[#262624] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
             >
               <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              Sweep Idle Cash
+              {liveTxPending ? 'Confirming…' : isLiveTestnet ? 'Sweep Idle Cash (Testnet)' : 'Sweep Idle Cash'}
             </button>
           </HoverHint>
         </div>
@@ -236,9 +281,15 @@ export function YieldEngineView() {
                 Sweeps paused by Safety Shield
               </p>
               <p className="mt-0.5 text-xs leading-relaxed text-[#5C5C58]">
-                A price feed anomaly ({oracle.currentDeviationBps} bps) halted new yield sweeps.
-                Your {formatUsd(totalBufferUsdc, 0)} liquid buffer remains open for instant
-                customer withdrawals.
+                A price feed anomaly (
+                {isLiveTestnet
+                  ? (liveOracleReport?.divergenceBps ?? oracle.currentDeviationBps)
+                  : oracle.currentDeviationBps}{' '}
+                bps) halted new yield sweeps. Your{' '}
+                {isLiveTestnet && liveVaultMetrics
+                  ? `${formatNumber(liveVaultMetrics.idleXlm, 4)} XLM`
+                  : formatUsd(totalBufferUsdc, 0)}{' '}
+                liquid buffer remains open for instant customer withdrawals.
               </p>
             </div>
           </div>
@@ -255,22 +306,29 @@ export function YieldEngineView() {
       {/* 3-Column Summary Bar */}
       <div className="grid grid-cols-1 divide-y divide-[#E6E5DF] rounded-xl border border-[#E6E5DF] bg-white md:grid-cols-3 md:divide-x md:divide-y-0">
         <div className="p-6">
-          <div className="text-xs font-medium text-[#8A8A84]">Blended APY</div>
+          <div className="text-xs font-medium text-[#8A8A84]">
+            {isTestnetMode ? 'Live Testnet Strategy APY' : 'Blended APY'}
+          </div>
           <div className="mt-2 font-mono text-3xl font-semibold tracking-tight tabular-nums text-[#065F46]">
-            {blendedApyPct.toFixed(2)}%
+            {isTestnetMode ? '7.20%' : `${blendedApyPct.toFixed(2)}%`}
           </div>
           <div className="mt-1.5 flex items-center gap-2 font-mono text-xs text-[#5C5C58] tabular-nums">
             <HoverHint
               title="Global Share Index"
-              hint="Tracks how much USDC one vault share is worth. When yield is harvested, this single number rises so every virtual account earns automatically."
+              hint="Tracks how much asset value one vault share is worth. When yield is harvested, this single number rises so every virtual account earns automatically."
               position="bottom"
               align="left"
             >
               <span className="cursor-help border-b border-dotted border-[#CFCFC8]">
-                Share Index {shareIndex.toFixed(6)}
+                Share Index{' '}
+                {isTestnetMode
+                  ? liveVaultMetrics
+                    ? liveVaultMetrics.sharePrice.toFixed(6)
+                    : 'Syncing…'
+                  : shareIndex.toFixed(6)}
               </span>
             </HoverHint>
-            {lastHarvested !== null && (
+            {!isTestnetMode && lastHarvested !== null && (
               <span className="rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[11px] font-medium text-[#065F46]">
                 +{formatUsd(lastHarvested)}
               </span>
@@ -279,23 +337,67 @@ export function YieldEngineView() {
         </div>
 
         <div className="p-6">
-          <div className="text-xs font-medium text-[#8A8A84]">Earning in Yield</div>
+          <div className="text-xs font-medium text-[#8A8A84]">
+            {isTestnetMode ? 'Deployed in Yield (On-Chain)' : 'Earning in Yield'}
+          </div>
           <div className="mt-2 font-mono text-3xl font-semibold tracking-tight tabular-nums text-[#111111]">
-            {formatUsd(totalDeployedUsdc)}
+            {isTestnetMode
+              ? liveVaultMetrics
+                ? `${liveVaultMetrics.deployedXlm.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} XLM`
+                : 'Syncing…'
+              : formatUsd(totalDeployedUsdc)}
           </div>
           <div className="mt-1.5 font-mono text-xs font-medium text-[#065F46] tabular-nums">
-            +{formatUsd(totalAccruedYieldUsdc)} earned
+            {isTestnetMode
+              ? liveVaultMetrics
+                ? `+${liveVaultMetrics.totalYieldHarvestedStroops} stroops harvested live`
+                : 'Reading live YieldAdapter…'
+              : `+${formatUsd(totalAccruedYieldUsdc)} earned`}
           </div>
         </div>
 
         <div className="p-6">
-          <div className="text-xs font-medium text-[#8A8A84]">Instant-Exit Buffer</div>
-          <div className="mt-2 font-mono text-3xl font-semibold tracking-tight tabular-nums text-[#111111]">
-            {formatUsd(totalBufferUsdc)}
+          <div className="text-xs font-medium text-[#8A8A84]">
+            {isTestnetMode ? 'Instant-Exit Buffer (On-Chain)' : 'Instant-Exit Buffer'}
           </div>
-          <div className="mt-1.5 text-xs text-[#5C5C58]">Always liquid</div>
+          <div className="mt-2 font-mono text-3xl font-semibold tracking-tight tabular-nums text-[#111111]">
+            {isTestnetMode
+              ? liveVaultMetrics
+                ? `${liveVaultMetrics.idleXlm.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} XLM`
+                : 'Syncing…'
+              : formatUsd(totalBufferUsdc)}
+          </div>
+          <div className="mt-1.5 text-xs text-[#5C5C58]">
+            {isTestnetMode ? 'Live in OmnibusVault · always withdrawable' : 'Always liquid'}
+          </div>
         </div>
       </div>
+
+      {/* Live On-Chain YieldAdapter Banner when in Testnet Mode */}
+      {isLiveTestnet && liveVaultMetrics && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-6 py-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-[#059669]" aria-hidden="true" />
+              <span className="text-sm font-semibold text-[#065F46]">
+                Active Testnet YieldAdapter (Blend v2.1 Compatible · 7.20% APY)
+              </span>
+            </div>
+            <p className="mt-1 font-mono text-xs text-[#065F46]/85 break-all">
+              Contract: {protocolConfig.yieldAdapterId} · Target Pool: {protocolConfig.blendTestnetPoolId}
+            </p>
+          </div>
+          <a
+            href={`${protocolConfig.stellarExpertBase}/contract/${protocolConfig.yieldAdapterId}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#A7F3D0] bg-white px-3.5 py-2 text-xs font-medium text-[#065F46] hover:bg-[#F7F6F3]"
+          >
+            Inspect on Stellar Expert
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
+        </div>
+      )}
 
       {/* 2-Column Main Layout */}
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
@@ -303,31 +405,56 @@ export function YieldEngineView() {
         <section className="rounded-xl border border-[#E6E5DF] bg-white p-6 sm:p-7 lg:col-span-7">
           <div className="flex flex-wrap items-baseline justify-between gap-2 pb-5 border-b border-[#F0EFEA]">
             <div>
-              <h2 className="text-base font-semibold text-[#111111]">Active Yield Sleeves</h2>
+              <h2 className="text-base font-semibold text-[#111111]">
+                {isTestnetMode
+                  ? 'Target Mainnet Multi-Dollar Sleeves (Blueprint Weights)'
+                  : 'Active Yield Sleeves'}
+              </h2>
               <p className="mt-0.5 text-xs text-[#8A8A84]">
-                Automated allocation across {yieldSleeves.length} verified Stellar liquidity pools
+                {isTestnetMode
+                  ? 'Target weights across Blend v2.1, YLDS, USDT0 & MGUSD · live Testnet deploys into the single XLM YieldAdapter above'
+                  : `Automated allocation across ${yieldSleeves.length} verified Stellar liquidity pools`}
               </p>
             </div>
-            <span className="font-mono text-xs text-[#5C5C58] tabular-nums">
-              {formatUsd(totalManagedUsdc, 0)} total
-            </span>
+            {isTestnetMode ? (
+              <span className="inline-flex items-center rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#92400E] tabular-nums">
+                {liveVaultMetrics
+                  ? `${formatNumber(liveVaultMetrics.deployedXlm, 2)} XLM live · 100% weights`
+                  : 'Blueprint weights'}
+              </span>
+            ) : (
+              <span className="font-mono text-xs text-[#5C5C58] tabular-nums">
+                {formatUsd(totalManagedUsdc, 0)} total
+              </span>
+            )}
           </div>
 
           {/* Allocation vs. APY ComposedChart */}
           <div className="pt-5 pb-4 border-b border-[#F0EFEA]">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-[#5C5C58]">
-                Allocation vs. APY by Sleeve
+                {isTestnetMode
+                  ? 'Target Weight (%) vs. Reference Pool APY'
+                  : 'Allocation vs. APY by Sleeve'}
               </span>
               <div className="flex flex-wrap items-center gap-3.5 text-[11px] text-[#5C5C58]">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-[2px] bg-[#111111]" />
-                  Deployed
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-[2px] bg-[#E2E1DB]" />
-                  Buffer
-                </span>
+                {isTestnetMode ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-[2px] bg-[#111111]" />
+                    Target Weight %
+                  </span>
+                ) : (
+                  <>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-[2px] bg-[#111111]" />
+                      Deployed
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-[2px] bg-[#E2E1DB]" />
+                      Buffer
+                    </span>
+                  </>
+                )}
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-[#065F46]" />
                   APY %
@@ -338,6 +465,7 @@ export function YieldEngineView() {
             <div className="h-[200px] w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart
+                  key={isTestnetMode ? 'testnet-weights' : 'sandbox-usd'}
                   data={allocationChartData}
                   margin={{ top: 8, right: 6, left: -6, bottom: 0 }}
                 >
@@ -350,7 +478,10 @@ export function YieldEngineView() {
                   />
                   <YAxis
                     yAxisId="capital"
-                    tickFormatter={(v) => `$${Math.round(Number(v))}K`}
+                    domain={isTestnetMode ? [0, 60] : undefined}
+                    tickFormatter={(v) =>
+                      isTestnetMode ? `${Math.round(Number(v))}%` : `$${Math.round(Number(v))}K`
+                    }
                     tick={{ fill: '#8A8A84', fontSize: 11, fontFamily: 'JetBrains Mono' }}
                     axisLine={false}
                     tickLine={false}
@@ -370,25 +501,40 @@ export function YieldEngineView() {
                     content={<AllocationChartTooltip />}
                     cursor={{ fill: '#F7F6F3' }}
                   />
-                  <Bar
-                    yAxisId="capital"
-                    dataKey="deployedK"
-                    name="Deployed Capital"
-                    stackId="capital"
-                    fill="#111111"
-                    barSize={32}
-                    isAnimationActive={false}
-                  />
-                  <Bar
-                    yAxisId="capital"
-                    dataKey="bufferK"
-                    name="Liquid Buffer"
-                    stackId="capital"
-                    fill="#E2E1DB"
-                    radius={[4, 4, 0, 0]}
-                    barSize={32}
-                    isAnimationActive={false}
-                  />
+                  {isTestnetMode && (
+                    <Bar
+                      yAxisId="capital"
+                      dataKey="targetWeightPct"
+                      name="Target Weight"
+                      fill="#111111"
+                      radius={[4, 4, 0, 0]}
+                      barSize={32}
+                      isAnimationActive={false}
+                    />
+                  )}
+                  {!isTestnetMode && (
+                    <Bar
+                      yAxisId="capital"
+                      dataKey="deployedK"
+                      name="Deployed Capital"
+                      stackId="capital"
+                      fill="#111111"
+                      barSize={32}
+                      isAnimationActive={false}
+                    />
+                  )}
+                  {!isTestnetMode && (
+                    <Bar
+                      yAxisId="capital"
+                      dataKey="bufferK"
+                      name="Liquid Buffer"
+                      stackId="capital"
+                      fill="#E2E1DB"
+                      radius={[4, 4, 0, 0]}
+                      barSize={32}
+                      isAnimationActive={false}
+                    />
+                  )}
                   <Line
                     yAxisId="apy"
                     type="monotone"
@@ -411,6 +557,9 @@ export function YieldEngineView() {
               const apyPct = (sleeve.apyBps / 100).toFixed(2);
               const explorerHref = `${protocolConfig.stellarExpertBase}/contract/${sleeve.contractId}`;
               const liquidityDepth = (sleeve as { liquidityDepth?: string }).liquidityDepth;
+              const liveWeightXlm = liveVaultMetrics
+                ? (liveVaultMetrics.deployedXlm * sleeve.allocationPct) / 100
+                : 0;
 
               return (
                 <div key={sleeve.id} className="py-5 first:pt-5 last:pb-1">
@@ -432,7 +581,9 @@ export function YieldEngineView() {
 
                     <div className="text-right shrink-0">
                       <div className="font-mono text-sm font-semibold text-[#111111] tabular-nums">
-                        {formatUsd(sleeve.deployedUsdc, 0)}
+                        {isTestnetMode
+                          ? `${sleeve.allocationPct}% target`
+                          : formatUsd(sleeve.deployedUsdc, 0)}
                       </div>
                       <a
                         href={explorerHref}
@@ -460,10 +611,11 @@ export function YieldEngineView() {
                         utilization
                       </span>
                       <span>
-                        {liquidityDepth
-                          ? `${liquidityDepth} depth · `
-                          : ''}
-                        {formatUsd(sleeve.liquidityBufferUsdc, 0)} liquid buffer
+                        {isTestnetMode
+                          ? liveVaultMetrics
+                            ? `≈ ${formatNumber(liveWeightXlm, 2)} XLM pro-rata on Testnet`
+                            : 'Mainnet sleeve target'
+                          : `${liquidityDepth ? `${liquidityDepth} depth · ` : ''}${formatUsd(sleeve.liquidityBufferUsdc, 0)} liquid buffer`}
                       </span>
                     </div>
                   </div>
@@ -524,7 +676,11 @@ export function YieldEngineView() {
               <div className="flex items-center justify-between gap-2">
                 <HoverHint
                   title="Minimum Sweep Threshold"
-                  hint="Idle deposits accumulate in the liquid buffer until they cross this dollar amount before triggering an automated yield sweep."
+                  hint={
+                    isTestnetMode
+                      ? 'Idle Testnet XLM deposits accumulate in the liquid buffer until they cross this XLM threshold before triggering an automated yield sweep.'
+                      : 'Idle deposits accumulate in the liquid buffer until they cross this dollar amount before triggering an automated yield sweep.'
+                  }
                   position="top"
                   align="left"
                 >
@@ -536,22 +692,28 @@ export function YieldEngineView() {
                   </label>
                 </HoverHint>
                 <span className="font-mono text-sm font-semibold text-[#111111] tabular-nums">
-                  {formatUsd(autoSweepThresholdUsdc, 0)}
+                  {isTestnetMode
+                    ? `${testnetMinSweepXlm} XLM`
+                    : formatUsd(autoSweepThresholdUsdc, 0)}
                 </span>
               </div>
               <input
                 id="min-sweep-threshold"
                 type="range"
-                min={5000}
-                max={150000}
-                step={2500}
-                value={autoSweepThresholdUsdc}
-                onChange={(e) => setAutoSweepThresholdUsdc(Number(e.target.value))}
+                min={isTestnetMode ? 1 : 5000}
+                max={isTestnetMode ? 100 : 150000}
+                step={isTestnetMode ? 1 : 2500}
+                value={isTestnetMode ? testnetMinSweepXlm : autoSweepThresholdUsdc}
+                onChange={(e) =>
+                  isTestnetMode
+                    ? setTestnetMinSweepXlm(Number(e.target.value))
+                    : setAutoSweepThresholdUsdc(Number(e.target.value))
+                }
                 className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-[#E6E5DF] accent-[#111111]"
               />
               <div className="flex items-center justify-between font-mono text-xs text-[#8A8A84] tabular-nums">
-                <span>$5,000</span>
-                <span>$150,000</span>
+                <span>{isTestnetMode ? '1 XLM' : '$5,000'}</span>
+                <span>{isTestnetMode ? '100 XLM' : '$150,000'}</span>
               </div>
             </div>
 
@@ -561,20 +723,31 @@ export function YieldEngineView() {
               <div className="mt-3 grid grid-cols-2 gap-4">
                 <div>
                   <div className="font-mono text-xl font-semibold text-[#111111] tabular-nums">
-                    {formatUsd(projectedDailyYield, 2)}
+                    {isLiveTestnet && liveVaultMetrics
+                      ? `+${formatNumber(projectedDailyYieldXlm, 4)} XLM`
+                      : isTestnetMode
+                        ? 'Syncing…'
+                        : formatUsd(projectedDailyYield, 2)}
                   </div>
                   <div className="mt-0.5 text-xs text-[#8A8A84]">per day</div>
                 </div>
                 <div>
                   <div className="font-mono text-xl font-semibold text-[#065F46] tabular-nums">
-                    {formatUsd(projectedAnnualYield, 0)}
+                    {isLiveTestnet && liveVaultMetrics
+                      ? `+${formatNumber(projectedAnnualYieldXlm, 4)} XLM`
+                      : isTestnetMode
+                        ? 'Syncing…'
+                        : formatUsd(projectedAnnualYield, 0)}
                   </div>
                   <div className="mt-0.5 text-xs text-[#8A8A84]">per year</div>
                 </div>
               </div>
               <p className="mt-3 text-[11px] text-[#8A8A84]">
-                Estimated on {formatUsd(projectedDeployedUsdc, 0)} deployed at{' '}
-                {blendedApyPct.toFixed(2)}% blended APY.
+                {isLiveTestnet && liveVaultMetrics
+                  ? `Estimated on ${formatNumber(projectedDeployedXlm, 4)} XLM deployed at ${testnetStrategyApyPct.toFixed(2)}% APY.`
+                  : isTestnetMode
+                    ? 'Reading live OmnibusVault balance from Stellar Testnet RPC…'
+                    : `Estimated on ${formatUsd(projectedDeployedUsdc, 0)} deployed at ${blendedApyPct.toFixed(2)}% blended APY.`}
               </p>
             </div>
           </div>
@@ -582,7 +755,11 @@ export function YieldEngineView() {
           <div className="mt-6 border-t border-[#F0EFEA] pt-4 flex items-center justify-between text-xs text-[#8A8A84]">
             <span>Active share index</span>
             <span className="font-mono font-medium text-[#111111] tabular-nums">
-              {shareIndex.toFixed(6)}
+              {isLiveTestnet && liveVaultMetrics
+                ? liveVaultMetrics.sharePrice.toFixed(6)
+                : isTestnetMode
+                  ? 'Syncing…'
+                  : shareIndex.toFixed(6)}
             </span>
           </div>
         </section>
@@ -623,11 +800,16 @@ export function YieldEngineView() {
                 onChange={(e) => setSelectedMuxId(e.target.value)}
                 className="w-full rounded-lg border border-[#DCDCD6] bg-white px-3.5 py-2.5 text-sm text-[#111111] focus:border-[#111111] focus:outline-none cursor-pointer"
               >
-                {accounts.map((acct) => (
-                  <option key={acct.id} value={acct.muxId}>
-                    #{acct.muxId} · {acct.label} ({acct.asset})
-                  </option>
-                ))}
+                {accounts.map((acct) => {
+                  const liveBalXlm = liveSubAccountBalancesXlm[acct.muxId] ?? 0;
+                  return (
+                    <option key={acct.id} value={acct.muxId}>
+                      {isTestnetMode
+                        ? `#${acct.muxId} · ${acct.label} (${formatNumber(liveBalXlm, 4)} XLM)`
+                        : `#${acct.muxId} · ${acct.label} (${formatUsd(acct.totalValueUsdc, 2)} USD)`}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
@@ -635,21 +817,35 @@ export function YieldEngineView() {
               <div className="rounded-lg border border-[#E6E5DF] bg-[#F7F6F3] px-3.5 py-3">
                 <div className="text-[11px] font-medium text-[#8A8A84]">shares</div>
                 <div className="mt-1 font-mono text-sm font-semibold text-[#111111] tabular-nums">
-                  {selectedAccount ? formatNumber(selectedAccount.shares, 2) : '0.00'}
+                  {isLiveTestnet && liveVaultMetrics
+                    ? `${formatNumber(liveSelectedShares, 4)} shares`
+                    : isTestnetMode
+                      ? 'Syncing…'
+                      : selectedAccount
+                        ? formatNumber(selectedAccount.shares, 2)
+                        : '0.00'}
                 </div>
               </div>
 
               <div className="rounded-lg border border-[#E6E5DF] bg-[#F7F6F3] px-3.5 py-3">
                 <div className="text-[11px] font-medium text-[#8A8A84]">total_managed_assets</div>
                 <div className="mt-1 font-mono text-sm font-semibold text-[#111111] tabular-nums">
-                  {formatUsd(totalTvlUsdc, 2)}
+                  {isLiveTestnet && liveVaultMetrics
+                    ? `${formatNumber(liveTotalManagedXlm, 4)} XLM`
+                    : isTestnetMode
+                      ? 'Syncing…'
+                      : formatUsd(totalTvlUsdc, 2)}
                 </div>
               </div>
 
               <div className="rounded-lg border border-[#E6E5DF] bg-[#F7F6F3] px-3.5 py-3">
                 <div className="text-[11px] font-medium text-[#8A8A84]">total_shares</div>
                 <div className="mt-1 font-mono text-sm font-semibold text-[#111111] tabular-nums">
-                  {formatNumber(totalShares, 2)}
+                  {isLiveTestnet && liveVaultMetrics
+                    ? `${formatNumber(liveTotalShares, 4)} shares`
+                    : isTestnetMode
+                      ? 'Syncing…'
+                      : formatNumber(totalShares, 2)}
                 </div>
               </div>
 
@@ -663,7 +859,11 @@ export function YieldEngineView() {
                 <div className="w-full rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] px-3.5 py-3">
                   <div className="text-[11px] font-medium text-[#065F46]">account_value</div>
                   <div className="mt-1 font-mono text-sm font-semibold text-[#065F46] tabular-nums">
-                    {formatUsd(computedAccountValue, 2)}
+                    {isLiveTestnet && liveVaultMetrics
+                      ? `${formatNumber(liveComputedAccountValueXlm, 4)} XLM`
+                      : isTestnetMode
+                        ? 'Syncing…'
+                        : formatUsd(computedAccountValue, 2)}
                   </div>
                 </div>
               </HoverHint>

@@ -31,6 +31,17 @@ export interface LiveVaultMetrics {
   fetchedAt: string;
 }
 
+export interface LiveOracleReport {
+  isSafe: boolean;
+  primaryPriceUsd: number;
+  secondaryPriceUsd: number;
+  divergenceBps: number;
+  depegBps: number;
+  isStale: boolean;
+  reasonCode: string;
+  fetchedAt: string;
+}
+
 export interface LiveTxResult {
   txHash: string;
   explorerUrl: string;
@@ -94,6 +105,88 @@ export async function fetchLiveVaultMetrics(
   } catch {
     return null;
   }
+}
+
+export async function fetchLiveOracleReport(
+  oracleGuardId: string,
+  rpcUrl: string = DEFAULT_RPC_URL
+): Promise<LiveOracleReport | null> {
+  try {
+    const server = new rpc.Server(rpcUrl);
+    const contract = new Contract(oracleGuardId);
+    const dummySource = new Account(SIM_SOURCE_ACCOUNT, '0');
+
+    const tx = new TransactionBuilder(dummySource, {
+      fee: '100',
+      networkPassphrase: Networks.TESTNET,
+    })
+      .addOperation(contract.call('check_safety'))
+      .setTimeout(30)
+      .build();
+
+    const sim = await server.simulateTransaction(tx);
+    if (!rpc.Api.isSimulationSuccess(sim) || !sim.result?.retval) {
+      return null;
+    }
+
+    const raw = scValToNative(sim.result.retval) as Record<string, unknown>;
+    const primaryRaw = toBigIntSafe(raw.primary_price);
+    const secondaryRaw = toBigIntSafe(raw.secondary_price);
+
+    return {
+      isSafe: Boolean(raw.is_safe ?? false),
+      primaryPriceUsd: Number(primaryRaw) / 1e7,
+      secondaryPriceUsd: Number(secondaryRaw) / 1e7,
+      divergenceBps: Number(raw.divergence_bps ?? 0),
+      depegBps: Number(raw.depeg_bps ?? 0),
+      isStale: Boolean(raw.is_stale ?? false),
+      reasonCode: String(raw.reason_code ?? 'ok'),
+      fetchedAt: new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchLiveSubAccountValues(
+  vaultContractId: string,
+  muxIds: string[],
+  rpcUrl: string = DEFAULT_RPC_URL
+): Promise<Record<string, number>> {
+  const uniqueIds = Array.from(new Set(muxIds.filter((id) => /^\d+$/.test(id))));
+  if (uniqueIds.length === 0) return {};
+
+  const server = new rpc.Server(rpcUrl);
+  const contract = new Contract(vaultContractId);
+
+  const entries = await Promise.all(
+    uniqueIds.map(async (muxId): Promise<[string, number]> => {
+      try {
+        const dummySource = new Account(SIM_SOURCE_ACCOUNT, '0');
+        const tx = new TransactionBuilder(dummySource, {
+          fee: '100',
+          networkPassphrase: Networks.TESTNET,
+        })
+          .addOperation(
+            contract.call('get_sub_account_value', nativeToScVal(BigInt(muxId), { type: 'u64' }))
+          )
+          .setTimeout(30)
+          .build();
+
+        const sim = await server.simulateTransaction(tx);
+        if (!rpc.Api.isSimulationSuccess(sim) || !sim.result?.retval) {
+          return [muxId, 0];
+        }
+
+        const stroops = toBigIntSafe(scValToNative(sim.result.retval));
+        return [muxId, stroopsToXlm(stroops)];
+      } catch {
+        return [muxId, 0];
+      }
+    })
+  );
+
+  return Object.fromEntries(entries);
 }
 
 async function signAndSubmitSorobanTx(params: {

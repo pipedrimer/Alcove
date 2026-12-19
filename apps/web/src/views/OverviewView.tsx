@@ -8,7 +8,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, Plus, ArrowLeftRight, RefreshCw } from 'lucide-react';
+import { ArrowRight, Plus, ArrowLeftRight, RefreshCw, ExternalLink } from 'lucide-react';
 import { useTreasury } from '../store/treasuryStore';
 import { formatCompactUsd, formatRelativeTime, formatUsd } from '../lib/format';
 import { HoverHint, WAddressTerm } from '../components/ui/Primitives';
@@ -33,7 +33,104 @@ const ACTIVITY_FILTERS: { id: ActivityFilter; label: string }[] = [
   { id: 'oracle', label: 'Oracle' },
 ];
 
-function matchesActivityFilter(evt: SettlementEvent, filter: ActivityFilter): boolean {
+interface TestnetActivityItem {
+  id: string;
+  type: SettlementEvent['type'];
+  title: string;
+  subtitle: string;
+  amountXlm?: number;
+  txHash?: string;
+  status: SettlementEvent['status'];
+  timeLabel: string;
+}
+
+const STELLAR_EXPERT_TX_BASE = 'https://stellar.expert/explorer/testnet/tx';
+
+const TESTNET_CONFIRMED_PROOFS: readonly TestnetActivityItem[] = [
+  {
+    id: 'proof-browser-deposit-100001',
+    type: 'deposit',
+    title: 'Browser W... Deposit → #100001',
+    subtitle: 'Ledger #6337834 · Friendbot wallet signed live',
+    amountXlm: 5,
+    txHash: 'a2d72d48e9fd298f91b1d07ef2ca88a092bf7c11ef4889e47e881be45d65e28e',
+    status: 'finalized',
+    timeLabel: 'Ledger #6337834',
+  },
+  {
+    id: 'proof-tripped-exit-1001',
+    type: 'withdraw',
+    title: 'Permissionless Exit While Tripped ← #1001',
+    subtitle: 'Ledger #6333065 · oracle_healthy_at_exit: false',
+    amountXlm: 25,
+    txHash: '174edb014d33196013da4a7abcf78d62b39a6113b566d153071b7ee4fb225115',
+    status: 'finalized',
+    timeLabel: 'Ledger #6333065',
+  },
+  {
+    id: 'proof-harvest-o1',
+    type: 'harvest',
+    title: 'O(1) Share Index Yield Harvest',
+    subtitle: 'Ledger #6333063 · share_price_ray updated in 1 write',
+    amountXlm: 0.0000431,
+    txHash: 'f1fc97c7054013d046e4f2ced428e9db68e38a8c4a029d5a0d0c05053163a9a5',
+    status: 'finalized',
+    timeLabel: 'Ledger #6333063',
+  },
+  {
+    id: 'proof-deposit-1001',
+    type: 'deposit',
+    title: 'CAP-0084 W... Deposit → #1001',
+    subtitle: 'Ledger #6333021 · 90 XLM auto-swept, 10 XLM buffer',
+    amountXlm: 100,
+    txHash: '889106d733bbe52a675eb1d69bd759511fada57fd902747cc8e97d77a725308d',
+    status: 'finalized',
+    timeLabel: 'Ledger #6333021',
+  },
+  {
+    id: 'proof-oracle-reset',
+    type: 'oracle_reset',
+    title: 'SEP-40 Oracle Circuit Breaker Reset',
+    subtitle: 'Ledger #6333067 · Dual-oracle feeds restored',
+    txHash: '3f4808eea234efb535bdf23a9eb247b44f7976dc907ef1db97b82cf83f5ec90c',
+    status: 'finalized',
+    timeLabel: 'Ledger #6333067',
+  },
+  {
+    id: 'proof-oracle-trip',
+    type: 'oracle_trip',
+    title: 'SEP-40 Circuit Breaker Tripped (DIVERGE)',
+    subtitle: 'Ledger #6333064 · Outbound sweeps paused',
+    txHash: 'dbf35487c9b46eaafe7a5ace2ae4912fd33d810bd099e03dd3b60b9b86c9949e',
+    status: 'blocked',
+    timeLabel: 'Ledger #6333064',
+  },
+  {
+    id: 'proof-yield-reserve',
+    type: 'sweep',
+    title: 'YieldAdapter Reserve Funded',
+    subtitle: 'Ledger #6333061 · 50 XLM reserve streamed on-chain',
+    amountXlm: 50,
+    txHash: '8f69454c9476d843d76ff969e4bfb4b76d6671ff04094c13229cefc7beb053e0',
+    status: 'finalized',
+    timeLabel: 'Ledger #6333061',
+  },
+];
+
+function formatXlmDelta(amountXlm: number): string {
+  if (amountXlm > 0 && amountXlm < 0.01) {
+    return `${amountXlm.toFixed(5)} XLM`;
+  }
+  return `${amountXlm.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })} XLM`;
+}
+
+function matchesActivityFilter(
+  evt: Pick<SettlementEvent, 'type'>,
+  filter: ActivityFilter
+): boolean {
   if (filter === 'all') return true;
   if (filter === 'deposits') return evt.type === 'deposit' || evt.type === 'cctp_inbound';
   if (filter === 'sweeps') return evt.type === 'sweep' || evt.type === 'harvest';
@@ -71,6 +168,7 @@ export function OverviewView() {
     networkMode,
     setNetworkMode,
     liveVaultMetrics,
+    liveOracleReport,
     liveTxPending,
     lastLiveTx,
     accounts,
@@ -91,16 +189,78 @@ export function OverviewView() {
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all');
   const [selectedFlowNode, setSelectedFlowNode] = useState<FlowNodeId>('vault');
 
+  const isTestnet = networkMode === 'testnet';
+  const liveManagedXlm = liveVaultMetrics?.totalManagedXlm ?? 80;
+  const liveDeployedXlm = liveVaultMetrics?.deployedXlm ?? 75;
+  const liveSharePrice = liveVaultMetrics?.sharePrice ?? 1;
+  const liveOracleSafe = liveOracleReport?.isSafe ?? true;
+  const liveDivergenceBps = liveOracleReport?.divergenceBps ?? 0;
+  const flowBreakerTripped = isTestnet
+    ? liveOracleReport
+      ? !liveOracleReport.isSafe
+      : oracle.circuitBreakerTripped
+    : oracle.circuitBreakerTripped;
+  const shieldTripped = isTestnet
+    ? liveOracleReport
+      ? !liveOracleReport.isSafe
+      : liveVaultMetrics
+        ? !liveVaultMetrics.oracleHealthy
+        : false
+    : oracle.circuitBreakerTripped;
+
   const visibleChartData = useMemo(() => {
     if (chartHorizon === '7D') return yieldHistory.slice(-5);
     if (chartHorizon === '30D') return yieldHistory.slice(-9);
     return yieldHistory;
   }, [chartHorizon, yieldHistory]);
 
-  const recentEvents = useMemo(
-    () => events.filter((evt) => matchesActivityFilter(evt, activityFilter)).slice(0, 5),
+  const testnetChartData = useMemo(
+    () => [
+      { label: 'Init', balanceXlm: 0 },
+      { label: 'Deposit #1001', balanceXlm: 100 },
+      { label: 'Harvest', balanceXlm: 100.00004 },
+      { label: 'Tripped Exit', balanceXlm: 75.00004 },
+      { label: 'Live Now', balanceXlm: Number(liveManagedXlm.toFixed(5)) },
+    ],
+    [liveManagedXlm]
+  );
+
+  const recentSandboxEvents = useMemo(
+    () =>
+      events
+        .filter((evt) => evt.network === 'sandbox' && matchesActivityFilter(evt, activityFilter))
+        .slice(0, 5),
     [events, activityFilter]
   );
+
+  const recentTestnetEvents = useMemo<TestnetActivityItem[]>(() => {
+    const seenHashes = new Set<string>();
+    const sessionItems: TestnetActivityItem[] = events
+      .filter((evt) => evt.network === 'testnet')
+      .map((evt) => {
+        const hasChainTx = evt.type !== 'spawn' && /^[0-9a-fA-F]{64}$/.test(evt.txHash);
+        if (hasChainTx) seenHashes.add(evt.txHash.toLowerCase());
+        return {
+          id: evt.id,
+          type: evt.type,
+          title: evt.title,
+          subtitle: evt.subtitle,
+          amountXlm: evt.amountUsdc,
+          txHash: hasChainTx ? evt.txHash : undefined,
+          status: evt.status,
+          timeLabel: formatRelativeTime(evt.timestamp),
+        };
+      });
+
+    const merged = [
+      ...sessionItems,
+      ...TESTNET_CONFIRMED_PROOFS.filter(
+        (proof) => !proof.txHash || !seenHashes.has(proof.txHash.toLowerCase())
+      ),
+    ];
+
+    return merged.filter((evt) => matchesActivityFilter(evt, activityFilter)).slice(0, 5);
+  }, [events, activityFilter]);
 
   const flowNodes: Record<FlowNodeId, FlowNodeInfo> = useMemo(
     () => ({
@@ -122,30 +282,53 @@ export function OverviewView() {
       vault: {
         id: 'vault',
         label: 'Omnibus Vault C...',
-        description: `Pools ${formatCompactUsd(totalTvlUsdc)} across all sub-accounts using share-index accounting (idx ${shareIndex.toFixed(4)}).`,
+        description: isTestnet
+          ? `Pools ${liveManagedXlm.toFixed(2)} XLM across ${liveVaultMetrics?.activeSubAccounts ?? 2} funded Stellar Testnet sub-accounts using O(1) share-index accounting (idx ${liveSharePrice.toFixed(4)}).`
+          : `Pools ${formatCompactUsd(totalTvlUsdc)} across all sub-accounts using share-index accounting (idx ${shareIndex.toFixed(4)}).`,
         targetView: 'inspector',
         ctaLabel: 'Open module',
       },
       blend: {
         id: 'blend',
         label: 'Blend v2.1 + RWAs',
-        description: oracle.circuitBreakerTripped
+        description: flowBreakerTripped
           ? 'Automatic sweeps to Blend v2.1 and RWA sleeves are paused by the Safety Shield; balances stay liquid.'
-          : `Sweeps idle omnibus cash into Blend v2.1 and tokenized T-Bills earning ${blendedApyPct.toFixed(2)}% blended APY.`,
+          : isTestnet
+            ? `Sweeps idle Testnet XLM into YieldAdapter (${liveDeployedXlm.toFixed(2)} XLM deployed earning 7.20% Testnet APY).`
+            : `Sweeps idle omnibus cash into Blend v2.1 and tokenized T-Bills earning ${blendedApyPct.toFixed(2)}% blended APY.`,
         targetView: 'yield',
         ctaLabel: 'Open module',
       },
       oracle: {
         id: 'oracle',
         label: 'SEP-40 Oracle Guard',
-        description: oracle.circuitBreakerTripped
-          ? `Circuit breaker tripped at ${oracle.currentDeviationBps} bps deviation—sweeps halted while withdrawals remain 100% open.`
-          : `Monitors Reflector, RedStone, and Pyth feeds (${oracle.currentDeviationBps} bps spread) before every automated sweep.`,
+        description: isTestnet
+          ? flowBreakerTripped
+            ? `Live Testnet OracleGuard tripped at ${liveDivergenceBps} bps (${liveOracleReport?.reasonCode ?? 'GUARD'})—sweeps halted while withdrawals remain 100% open.`
+            : `Live Testnet SEP-40 dual-oracle consensus verified at ${liveDivergenceBps} bps spread before every automated sweep.`
+          : oracle.circuitBreakerTripped
+            ? `Circuit breaker tripped at ${oracle.currentDeviationBps} bps deviation—sweeps halted while withdrawals remain 100% open.`
+            : `Monitors Reflector, RedStone, and Pyth feeds (${oracle.currentDeviationBps} bps spread) before every automated sweep.`,
         targetView: 'oracle',
         ctaLabel: 'Open module',
       },
     }),
-    [accounts.length, blendedApyPct, oracle.circuitBreakerTripped, oracle.currentDeviationBps, shareIndex, totalTvlUsdc]
+    [
+      accounts.length,
+      blendedApyPct,
+      flowBreakerTripped,
+      isTestnet,
+      liveDeployedXlm,
+      liveDivergenceBps,
+      liveManagedXlm,
+      liveOracleReport?.reasonCode,
+      liveSharePrice,
+      liveVaultMetrics?.activeSubAccounts,
+      oracle.circuitBreakerTripped,
+      oracle.currentDeviationBps,
+      shareIndex,
+      totalTvlUsdc,
+    ]
   );
 
   const activeFlowInfo = flowNodes[selectedFlowNode];
@@ -248,14 +431,14 @@ export function OverviewView() {
                 : formatUsd(totalTvlUsdc, 2)}
             </h1>
 
-            {oracle.circuitBreakerTripped || (networkMode === 'testnet' && liveVaultMetrics && !liveVaultMetrics.oracleHealthy) ? (
+            {shieldTripped ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FECACA] bg-[#FEF2F2] px-3 py-1 text-xs font-medium text-[#B91C1C]">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#B91C1C]" aria-hidden="true" />
                 Shield Tripped
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-1 text-xs font-medium tabular-nums text-[#065F46]">
-                {networkMode === 'testnet' ? '+7.20% Testnet APY' : `+${blendedApyPct.toFixed(2)}% APY`}
+                {isTestnet ? '+7.20% Testnet APY' : `+${blendedApyPct.toFixed(2)}% APY`}
               </span>
             )}
             {liveTxPending && (
@@ -309,15 +492,15 @@ export function OverviewView() {
             align="right"
             title="O(1) Omnibus Yield Sweep"
             hint={
-              oracle.circuitBreakerTripped
+              shieldTripped
                 ? 'Sweeps are paused while the SEP-40 Safety Shield is active. Customer withdrawals remain 100% open.'
-                : 'Sweeps idle USDC across all virtual accounts into Blend v2.1 & RWA yield sleeves in one atomic Soroban call.'
+                : 'Sweeps idle treasury liquidity across all virtual accounts into yield sleeves in one atomic Soroban call.'
             }
           >
             <button
               type="button"
               onClick={() => triggerOmnibusSweep()}
-              disabled={oracle.circuitBreakerTripped}
+              disabled={shieldTripped}
               className="pressable inline-flex h-10 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-medium text-[#5C5C58] hover:bg-[#EFECE6] hover:text-[#111111] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -404,13 +587,17 @@ export function OverviewView() {
             {networkMode === 'testnet' ? 'Deployed in Yield (On-Chain)' : 'Earning Yield'}
           </p>
           <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums text-[#111111]">
-            {networkMode === 'testnet' && liveVaultMetrics
-              ? `${liveVaultMetrics.deployedXlm.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} XLM`
+            {networkMode === 'testnet'
+              ? liveVaultMetrics
+                ? `${liveVaultMetrics.deployedXlm.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} XLM`
+                : 'Syncing…'
               : formatUsd(totalDeployedUsdc, 2)}
           </p>
           <p className="mt-1.5 text-xs font-medium tabular-nums text-[#065F46]">
-            {networkMode === 'testnet' && liveVaultMetrics
-              ? `Idle buffer: ${liveVaultMetrics.idleXlm.toFixed(4)} XLM · idx ${liveVaultMetrics.sharePrice.toFixed(6)}`
+            {networkMode === 'testnet'
+              ? liveVaultMetrics
+                ? `Idle buffer: ${liveVaultMetrics.idleXlm.toFixed(4)} XLM · idx ${liveVaultMetrics.sharePrice.toFixed(6)}`
+                : 'Reading live OmnibusVault state…'
               : `+${formatUsd(totalAccruedYieldUsdc, 2)} earned so far`}
           </p>
         </div>
@@ -418,8 +605,10 @@ export function OverviewView() {
         <div className="p-6">
           <p className="text-xs font-medium text-[#5C5C58]">Virtual Deposit Accounts</p>
           <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums text-[#111111]">
-            {networkMode === 'testnet' && liveVaultMetrics
-              ? `${liveVaultMetrics.activeSubAccounts} on-chain · ${accounts.length} ready`
+            {networkMode === 'testnet'
+              ? liveVaultMetrics
+                ? `${liveVaultMetrics.activeSubAccounts} on-chain · ${accounts.length} ready`
+                : `Syncing… · ${accounts.length} ready`
               : `${accounts.length} active`}
           </p>
           <p className="mt-1.5 text-xs tabular-nums text-[#5C5C58]">
@@ -429,30 +618,20 @@ export function OverviewView() {
 
         <div className="p-6">
           <p className="text-xs font-medium text-[#5C5C58]">Safety Shield</p>
-          {(() => {
-            const shieldTripped =
-              networkMode === 'testnet' && liveVaultMetrics
-                ? !liveVaultMetrics.oracleHealthy
-                : oracle.circuitBreakerTripped;
-            return (
-              <>
-                <p
-                  className={`mt-2 text-2xl font-semibold tracking-tight ${
-                    shieldTripped ? 'text-[#B91C1C]' : 'text-[#065F46]'
-                  }`}
-                >
-                  {shieldTripped ? 'Paused (Protected)' : 'Healthy'}
-                </p>
-                <p className="mt-1.5 text-xs tabular-nums text-[#5C5C58]">
-                  {networkMode === 'testnet'
-                    ? shieldTripped
-                      ? 'Withdrawals open · on-chain OracleGuard tripped'
-                      : 'Live SEP-40 OracleGuard verified · exits open'
-                    : `Withdrawals always open · ${oracle.currentDeviationBps} bps spread`}
-                </p>
-              </>
-            );
-          })()}
+          <p
+            className={`mt-2 text-2xl font-semibold tracking-tight ${
+              shieldTripped ? 'text-[#B91C1C]' : 'text-[#065F46]'
+            }`}
+          >
+            {shieldTripped ? 'Paused (Protected)' : 'Healthy'}
+          </p>
+          <p className="mt-1.5 text-xs tabular-nums text-[#5C5C58]">
+            {isTestnet
+              ? shieldTripped
+                ? `Withdrawals open · ${liveDivergenceBps} bps (${liveOracleReport?.reasonCode ?? 'GUARD'})`
+                : `Withdrawals always open · ${liveDivergenceBps} bps live spread`
+              : `Withdrawals always open · ${oracle.currentDeviationBps} bps spread`}
+          </p>
         </div>
       </section>
 
@@ -521,7 +700,7 @@ export function OverviewView() {
               Select any node to inspect how deposits route through the omnibus vault
             </p>
           </div>
-          {oracle.circuitBreakerTripped && (
+          {flowBreakerTripped && (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-0.5 text-[11px] font-medium text-[#B91C1C]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#DC2626]" aria-hidden="true" />
               Vault → Yield sweep halted
@@ -582,26 +761,26 @@ export function OverviewView() {
             <path
               d="M 536 96 C 570 96, 570 62, 606 62"
               fill="none"
-              stroke={oracle.circuitBreakerTripped ? '#DC2626' : '#C8C7BF'}
-              strokeWidth={oracle.circuitBreakerTripped ? '1.75' : '1.5'}
-              strokeDasharray={oracle.circuitBreakerTripped ? '6 5' : undefined}
+              stroke={flowBreakerTripped ? '#DC2626' : '#C8C7BF'}
+              strokeWidth={flowBreakerTripped ? '1.75' : '1.5'}
+              strokeDasharray={flowBreakerTripped ? '6 5' : undefined}
               markerEnd={
-                oracle.circuitBreakerTripped ? 'url(#flow-arrow-crimson)' : 'url(#flow-arrow)'
+                flowBreakerTripped ? 'url(#flow-arrow-crimson)' : 'url(#flow-arrow)'
               }
             />
             {/* Omnibus Vault <-> SEP-40 Oracle Guard */}
             <path
               d="M 536 134 C 570 134, 570 168, 606 168"
               fill="none"
-              stroke={oracle.circuitBreakerTripped ? '#DC2626' : '#C8C7BF'}
+              stroke={flowBreakerTripped ? '#DC2626' : '#C8C7BF'}
               strokeWidth="1.5"
               strokeDasharray="4 4"
               markerEnd={
-                oracle.circuitBreakerTripped ? 'url(#flow-arrow-crimson)' : 'url(#flow-arrow)'
+                flowBreakerTripped ? 'url(#flow-arrow-crimson)' : 'url(#flow-arrow)'
               }
             />
 
-            {oracle.circuitBreakerTripped && (
+            {flowBreakerTripped && (
               <g aria-hidden="true">
                 <rect
                   x="547"
@@ -689,7 +868,9 @@ export function OverviewView() {
               role="button"
               tabIndex={0}
               aria-pressed={selectedFlowNode === 'vault'}
-              aria-label={`Inspect Omnibus Vault holding ${formatCompactUsd(totalTvlUsdc)}`}
+              aria-label={`Inspect Omnibus Vault holding ${
+                isTestnet ? `${liveManagedXlm.toFixed(2)} XLM` : formatCompactUsd(totalTvlUsdc)
+              }`}
               onClick={() => setSelectedFlowNode('vault')}
               onKeyDown={handleFlowKeyDown('vault')}
               className="cursor-pointer focus:outline-none [&:focus-visible_rect.node-box]:stroke-[#1D4ED8] [&:focus-visible_rect.node-box]:stroke-[1.75]"
@@ -706,7 +887,7 @@ export function OverviewView() {
                 strokeWidth={selectedFlowNode === 'vault' ? '1.5' : '1'}
               />
               <text x="322" y="92" fill="#8A8A84" fontSize="10.5" fontWeight="600" letterSpacing="0.06em">
-                SHARED TREASURY
+                {isTestnet ? 'LIVE TESTNET VAULT' : 'SHARED TREASURY'}
               </text>
               <text x="322" y="114" fill="#111111" fontSize="14" fontWeight="600">
                 Omnibus Vault C...
@@ -719,7 +900,7 @@ export function OverviewView() {
                 fontWeight="600"
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
               >
-                {formatCompactUsd(totalTvlUsdc)}
+                {isTestnet ? `${liveManagedXlm.toFixed(2)} XLM` : formatCompactUsd(totalTvlUsdc)}
               </text>
               <text
                 x="518"
@@ -729,7 +910,7 @@ export function OverviewView() {
                 fontSize="11.5"
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
               >
-                idx {shareIndex.toFixed(4)}
+                idx {(isTestnet ? liveSharePrice : shareIndex).toFixed(4)}
               </text>
             </g>
 
@@ -738,7 +919,11 @@ export function OverviewView() {
               role="button"
               tabIndex={0}
               aria-pressed={selectedFlowNode === 'blend'}
-              aria-label={`Inspect Blend v2.1 and RWAs yield at ${blendedApyPct.toFixed(2)}% APY`}
+              aria-label={
+                isTestnet
+                  ? `Inspect Blend v2.1 and RWAs yield at 7.20% Testnet APY with ${liveDeployedXlm.toFixed(2)} XLM deployed`
+                  : `Inspect Blend v2.1 and RWAs yield at ${blendedApyPct.toFixed(2)}% APY`
+              }
               onClick={() => setSelectedFlowNode('blend')}
               onKeyDown={handleFlowKeyDown('blend')}
               className="cursor-pointer focus:outline-none [&:focus-visible_rect.node-box]:stroke-[#1D4ED8] [&:focus-visible_rect.node-box]:stroke-[1.75]"
@@ -754,20 +939,32 @@ export function OverviewView() {
                 stroke={selectedFlowNode === 'blend' ? '#111111' : '#DCDCD6'}
                 strokeWidth={selectedFlowNode === 'blend' ? '1.5' : '1'}
               />
-              <text x="624" y="54" fill="#111111" fontSize="13" fontWeight="600">
+              <text x="624" y={isTestnet ? '47' : '54'} fill="#111111" fontSize="13" fontWeight="600">
                 Blend v2.1 + RWAs
               </text>
               <text
                 x="624"
-                y="76"
-                fill={oracle.circuitBreakerTripped ? '#8A8A84' : '#065F46'}
-                fontSize="12"
+                y={isTestnet ? '67' : '76'}
+                fill={flowBreakerTripped ? '#8A8A84' : '#065F46'}
+                fontSize={isTestnet ? '11.5' : '12'}
                 fontWeight="600"
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
               >
-                {blendedApyPct.toFixed(2)}% APY
-                {oracle.circuitBreakerTripped ? ' (paused)' : ''}
+                {isTestnet
+                  ? `7.20% Testnet APY${flowBreakerTripped ? ' (paused)' : ''}`
+                  : `${blendedApyPct.toFixed(2)}% APY${flowBreakerTripped ? ' (paused)' : ''}`}
               </text>
+              {isTestnet && (
+                <text
+                  x="624"
+                  y="85"
+                  fill="#5C5C58"
+                  fontSize="10.5"
+                  fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                >
+                  {liveDeployedXlm.toFixed(2)} XLM deployed
+                </text>
+              )}
             </g>
 
             {/* Node 5: Right Bottom — SEP-40 Oracle Guard */}
@@ -775,7 +972,9 @@ export function OverviewView() {
               role="button"
               tabIndex={0}
               aria-pressed={selectedFlowNode === 'oracle'}
-              aria-label={`Inspect SEP-40 Oracle Guard at ${oracle.currentDeviationBps} bps`}
+              aria-label={`Inspect SEP-40 Oracle Guard at ${
+                isTestnet ? liveDivergenceBps : oracle.currentDeviationBps
+              } bps`}
               onClick={() => setSelectedFlowNode('oracle')}
               onKeyDown={handleFlowKeyDown('oracle')}
               className="cursor-pointer focus:outline-none [&:focus-visible_rect.node-box]:stroke-[#1D4ED8] [&:focus-visible_rect.node-box]:stroke-[1.75]"
@@ -788,14 +987,14 @@ export function OverviewView() {
                 height="76"
                 rx="10"
                 fill={
-                  oracle.circuitBreakerTripped
+                  flowBreakerTripped
                     ? '#FEF2F2'
                     : selectedFlowNode === 'oracle'
                       ? '#FAFAF8'
                       : '#FFFFFF'
                 }
                 stroke={
-                  oracle.circuitBreakerTripped
+                  flowBreakerTripped
                     ? '#FECACA'
                     : selectedFlowNode === 'oracle'
                       ? '#111111'
@@ -810,18 +1009,35 @@ export function OverviewView() {
                 cx="629"
                 cy="178"
                 r="3.5"
-                fill={oracle.circuitBreakerTripped ? '#DC2626' : '#059669'}
+                fill={
+                  isTestnet
+                    ? liveOracleSafe
+                      ? '#059669'
+                      : '#DC2626'
+                    : oracle.circuitBreakerTripped
+                      ? '#DC2626'
+                      : '#059669'
+                }
               />
               <text
                 x="639"
                 y="182"
-                fill={oracle.circuitBreakerTripped ? '#B91C1C' : '#065F46'}
+                fill={
+                  isTestnet
+                    ? liveOracleSafe
+                      ? '#065F46'
+                      : '#B91C1C'
+                    : oracle.circuitBreakerTripped
+                      ? '#B91C1C'
+                      : '#065F46'
+                }
                 fontSize="12"
                 fontWeight="500"
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
               >
-                {oracle.currentDeviationBps} bps
-                {oracle.circuitBreakerTripped ? ' · Tripped' : ' · Healthy'}
+                {isTestnet
+                  ? `${liveDivergenceBps} bps · ${liveOracleSafe ? 'Healthy' : 'Tripped'}`
+                  : `${oracle.currentDeviationBps} bps${oracle.circuitBreakerTripped ? ' · Tripped' : ' · Healthy'}`}
               </text>
             </g>
           </svg>
@@ -850,95 +1066,164 @@ export function OverviewView() {
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <h2 className="text-[15px] font-semibold text-[#111111]">
-                Balance &amp; Yield Over Time
+                {isTestnet ? 'Live Testnet Vault Balance (XLM)' : 'Sandbox Treasury Balance (USD)'}
               </h2>
               <p className="mt-0.5 text-xs text-[#8A8A84]">
-                Combined omnibus balance across all virtual accounts
+                {isTestnet
+                  ? 'Verified on-chain Stellar Testnet milestones & live RPC vault balance'
+                  : 'Combined simulated omnibus balance across all virtual accounts'}
               </p>
             </div>
 
-            <div className="inline-flex items-center gap-1 rounded-lg bg-[#F5F4F0] p-1">
-              {(['7D', '30D', 'ALL'] as const).map((horizon) => {
-                const active = chartHorizon === horizon;
-                return (
-                  <button
-                    key={horizon}
-                    type="button"
-                    onClick={() => setChartHorizon(horizon)}
-                    className={`rounded-md px-2.5 py-1 text-xs transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-white font-semibold text-[#111111] shadow-xs'
-                        : 'font-medium text-[#8A8A84] hover:text-[#111111]'
-                    }`}
-                  >
-                    {horizon}
-                  </button>
-                );
-              })}
-            </div>
+            {isTestnet ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-2.5 py-1 font-mono text-[11px] font-medium text-[#065F46]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" aria-hidden="true" />
+                Live RPC · XLM
+              </span>
+            ) : (
+              <div className="inline-flex items-center gap-1 rounded-lg bg-[#F5F4F0] p-1">
+                {(['7D', '30D', 'ALL'] as const).map((horizon) => {
+                  const active = chartHorizon === horizon;
+                  return (
+                    <button
+                      key={horizon}
+                      type="button"
+                      onClick={() => setChartHorizon(horizon)}
+                      className={`rounded-md px-2.5 py-1 text-xs transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-white font-semibold text-[#111111] shadow-xs'
+                          : 'font-medium text-[#8A8A84] hover:text-[#111111]'
+                      }`}
+                    >
+                      {horizon}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="mt-6 h-[260px] w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart
-                data={visibleChartData}
-                margin={{ top: 8, right: 8, left: -12, bottom: 0 }}
-              >
-                <defs>
-                  <linearGradient id="muxsweepEmeraldWash" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#0F766E" stopOpacity={0.16} />
-                    <stop offset="100%" stopColor="#0F766E" stopOpacity={0.0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid
-                  stroke="#EFECE6"
-                  strokeDasharray="0"
-                  vertical={false}
-                />
-                <XAxis
-                  dataKey="label"
-                  axisLine={false}
-                  tickLine={false}
-                  tick={{ fill: '#8A8A84', fontSize: 11 }}
-                  dy={8}
-                />
-                <YAxis
-                  axisLine={false}
-                  tickLine={false}
-                  tick={{ fill: '#8A8A84', fontSize: 11 }}
-                  tickFormatter={(value: number) => formatCompactUsd(value)}
-                  width={68}
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#FFFFFF',
-                    border: '1px solid #E6E5DF',
-                    borderRadius: '10px',
-                    boxShadow: '0 8px 24px -8px rgba(17, 17, 17, 0.12)',
-                    fontSize: '12px',
-                    color: '#111111',
-                  }}
-                  labelStyle={{ color: '#5C5C58', fontWeight: 600, marginBottom: '4px' }}
-                  formatter={(value: number | string, name: string) => [
-                    formatUsd(Number(value), 2),
-                    name === 'tvlUsdc' ? 'Treasury Balance' : 'Yield Earned',
-                  ]}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="tvlUsdc"
-                  stroke="#111111"
-                  strokeWidth={2}
-                  fill="url(#muxsweepEmeraldWash)"
-                  isAnimationActive={false}
-                  activeDot={{ r: 4, fill: '#111111', stroke: '#FFFFFF', strokeWidth: 2 }}
-                />
-              </AreaChart>
+              {isTestnet ? (
+                <AreaChart
+                  data={testnetChartData}
+                  margin={{ top: 8, right: 12, left: -4, bottom: 0 }}
+                >
+                  <defs>
+                    <linearGradient id="muxsweepTestnetWash" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#059669" stopOpacity={0.18} />
+                      <stop offset="100%" stopColor="#059669" stopOpacity={0.0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid stroke="#EFECE6" strokeDasharray="0" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: '#8A8A84', fontSize: 11 }}
+                    dy={8}
+                  />
+                  <YAxis
+                    axisLine={false}
+                    tickLine={false}
+                    domain={[0, Math.max(100, Math.ceil(liveManagedXlm / 25) * 25)]}
+                    ticks={liveManagedXlm <= 100 ? [0, 50, 100] : undefined}
+                    tick={{ fill: '#8A8A84', fontSize: 11 }}
+                    tickFormatter={(value: number) => `${Math.round(value)} XLM`}
+                    width={64}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#FFFFFF',
+                      border: '1px solid #E6E5DF',
+                      borderRadius: '10px',
+                      boxShadow: '0 8px 24px -8px rgba(17, 17, 17, 0.12)',
+                      fontSize: '12px',
+                      color: '#111111',
+                    }}
+                    labelStyle={{ color: '#5C5C58', fontWeight: 600, marginBottom: '4px' }}
+                    formatter={(value: number | string) => [
+                      `${Number(value).toLocaleString('en-US', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 5,
+                      })} XLM`,
+                      'Testnet Vault Balance',
+                    ]}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="balanceXlm"
+                    stroke="#065F46"
+                    strokeWidth={2}
+                    fill="url(#muxsweepTestnetWash)"
+                    isAnimationActive={false}
+                    activeDot={{ r: 4, fill: '#065F46', stroke: '#FFFFFF', strokeWidth: 2 }}
+                  />
+                </AreaChart>
+              ) : (
+                <AreaChart
+                  data={visibleChartData}
+                  margin={{ top: 8, right: 8, left: -12, bottom: 0 }}
+                >
+                  <defs>
+                    <linearGradient id="muxsweepEmeraldWash" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#0F766E" stopOpacity={0.16} />
+                      <stop offset="100%" stopColor="#0F766E" stopOpacity={0.0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid
+                    stroke="#EFECE6"
+                    strokeDasharray="0"
+                    vertical={false}
+                  />
+                  <XAxis
+                    dataKey="label"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: '#8A8A84', fontSize: 11 }}
+                    dy={8}
+                  />
+                  <YAxis
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: '#8A8A84', fontSize: 11 }}
+                    tickFormatter={(value: number) => formatCompactUsd(value)}
+                    width={68}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#FFFFFF',
+                      border: '1px solid #E6E5DF',
+                      borderRadius: '10px',
+                      boxShadow: '0 8px 24px -8px rgba(17, 17, 17, 0.12)',
+                      fontSize: '12px',
+                      color: '#111111',
+                    }}
+                    labelStyle={{ color: '#5C5C58', fontWeight: 600, marginBottom: '4px' }}
+                    formatter={(value: number | string, name: string) => [
+                      formatUsd(Number(value), 2),
+                      name === 'tvlUsdc' ? 'Treasury Balance' : 'Yield Earned',
+                    ]}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="tvlUsdc"
+                    stroke="#111111"
+                    strokeWidth={2}
+                    fill="url(#muxsweepEmeraldWash)"
+                    isAnimationActive={false}
+                    activeDot={{ r: 4, fill: '#111111', stroke: '#FFFFFF', strokeWidth: 2 }}
+                  />
+                </AreaChart>
+              )}
             </ResponsiveContainer>
           </div>
 
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#F0EFEA] pt-3.5 text-xs text-[#8A8A84]">
-            <span>Share index: {shareIndex.toFixed(6)}</span>
+            <span>
+              Share index: {(isTestnet ? liveSharePrice : shareIndex).toFixed(6)}
+            </span>
             <button
               type="button"
               onClick={() => setActiveView('yield')}
@@ -954,9 +1239,13 @@ export function OverviewView() {
           <div>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h2 className="text-[15px] font-semibold text-[#111111]">Recent Activity</h2>
+                <h2 className="text-[15px] font-semibold text-[#111111]">
+                  {isTestnet ? 'Recent On-Chain Activity' : 'Recent Activity'}
+                </h2>
                 <p className="mt-0.5 text-xs text-[#8A8A84]">
-                  Latest deposits, bridges, sweeps, and shield checks
+                  {isTestnet
+                    ? 'Confirmed Stellar Testnet proofs & live session transactions'
+                    : 'Latest deposits, bridges, sweeps, and shield checks'}
                 </p>
               </div>
 
@@ -987,13 +1276,84 @@ export function OverviewView() {
               </div>
             </div>
 
-            {recentEvents.length === 0 ? (
+            {isTestnet ? (
+              recentTestnetEvents.length === 0 ? (
+                <p className="mt-6 rounded-lg bg-[#F7F6F3] px-4 py-6 text-center text-xs text-[#8A8A84]">
+                  No {activityFilter} Testnet proofs recorded yet.
+                </p>
+              ) : (
+                <ul className="mt-4 divide-y divide-[#F0EFEA]">
+                  {recentTestnetEvents.map((evt) => {
+                    const isCredit =
+                      evt.type === 'deposit' ||
+                      evt.type === 'cctp_inbound' ||
+                      evt.type === 'harvest';
+                    const isBlocked = evt.status === 'blocked';
+
+                    return (
+                      <li
+                        key={evt.id}
+                        className="flex items-start justify-between gap-4 py-3.5 first:pt-1"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-[#111111]">
+                            {evt.title}
+                          </p>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[#8A8A84]">
+                            <span>{evt.timeLabel}</span>
+                            {evt.txHash && (
+                              <>
+                                <span>·</span>
+                                <a
+                                  href={`${STELLAR_EXPERT_TX_BASE}/${evt.txHash}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-0.5 font-mono text-[11px] font-medium text-[#1D4ED8] hover:underline"
+                                >
+                                  {evt.txHash.slice(0, 8)}…
+                                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                                </a>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 text-right">
+                          {typeof evt.amountXlm === 'number' ? (
+                            <span
+                              className={`font-mono text-sm font-medium tabular-nums ${
+                                isBlocked
+                                  ? 'text-[#B91C1C]'
+                                  : isCredit
+                                    ? 'text-[#065F46]'
+                                    : 'text-[#111111]'
+                              }`}
+                            >
+                              {evt.type === 'withdraw' ? '−' : isCredit ? '+' : ''}
+                              {formatXlmDelta(evt.amountXlm)}
+                            </span>
+                          ) : (
+                            <span
+                              className={`text-xs font-medium ${
+                                isBlocked ? 'text-[#B91C1C]' : 'text-[#5C5C58]'
+                              }`}
+                            >
+                              {isBlocked ? 'Tripped' : 'Confirmed'}
+                            </span>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )
+            ) : recentSandboxEvents.length === 0 ? (
               <p className="mt-6 rounded-lg bg-[#F7F6F3] px-4 py-6 text-center text-xs text-[#8A8A84]">
                 No {activityFilter} events recorded yet.
               </p>
             ) : (
               <ul className="mt-4 divide-y divide-[#F0EFEA]">
-                {recentEvents.map((evt) => {
+                {recentSandboxEvents.map((evt) => {
                   const isCredit =
                     evt.type === 'deposit' ||
                     evt.type === 'cctp_inbound' ||

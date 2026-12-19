@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Copy,
   ExternalLink,
+  Info,
   Loader2,
   ShieldAlert,
 } from 'lucide-react';
@@ -78,6 +79,7 @@ function getExplorerForChain(chain: CctpTransfer['sourceChain']) {
 
 export function CctpBridgeView() {
   const {
+    networkMode,
     accounts,
     cctpTransfers,
     initiateCctpBridge,
@@ -86,6 +88,8 @@ export function CctpBridgeView() {
     blendedApyPct,
     setActiveView,
   } = useTreasury();
+
+  const isTestnet = networkMode === 'testnet';
 
   const [selectedChainId, setSelectedChainId] =
     useState<CctpTransfer['sourceChain']>('Base Sepolia');
@@ -224,6 +228,56 @@ export function CctpBridgeView() {
         </p>
       </header>
 
+      {/* Subtle Testnet Transparency Banner */}
+      {isTestnet && (
+        <div
+          role="note"
+          className="flex flex-col gap-3 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF]/70 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-2.5 text-xs leading-relaxed text-[#1E3A8A]">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
+            <p>
+              Builds real Circle CCTP V2 Domain 6 → Domain 27{' '}
+              <code className="rounded bg-white/80 px-1 py-0.5 font-mono text-[11px] text-[#111111]">
+                hookData
+              </code>{' '}
+              targeting live Stellar{' '}
+              <code className="rounded bg-white/80 px-1 py-0.5 font-mono text-[11px] text-[#111111]">
+                CctpForwarder
+              </code>{' '}
+              (
+              <CopyChip
+                value={protocolConfig.cctpForwarderId}
+                display={`${protocolConfig.cctpForwarderId.slice(0, 8)}…${protocolConfig.cctpForwarderId.slice(-4)}`}
+                className="bg-white/90 py-0 text-[11px]"
+              />
+              ). Because judges may not hold Base Sepolia EVM gas, executing below runs a
+              deterministic 4-stage Iris attestation preview.
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-3 pl-6 sm:pl-0">
+            <a
+              href={`https://sepolia.basescan.org/address/${protocolConfig.baseSepoliaTokenMessengerV2}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[#1D4ED8] hover:underline"
+            >
+              TokenMessengerV2
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </a>
+            <a
+              href={`${protocolConfig.stellarExpertBase}/contract/${protocolConfig.cctpForwarderId}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[#1D4ED8] hover:underline"
+            >
+              CctpForwarder
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </a>
+          </div>
+        </div>
+      )}
+
       {/* Clean 2-Column Layout */}
       <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
         {/* Left: Bridge Form Card */}
@@ -302,7 +356,9 @@ export function CctpBridgeView() {
             >
               {accounts.map((acct) => (
                 <option key={acct.muxId} value={acct.muxId}>
-                  {acct.label} ({formatUsd(acct.totalValueUsdc, 2)})
+                  {isTestnet
+                    ? `#${acct.muxId} · ${acct.label}`
+                    : `${acct.label} (${formatUsd(acct.totalValueUsdc, 2)})`}
                 </option>
               ))}
             </select>
@@ -507,15 +563,22 @@ export function CctpBridgeView() {
             </div>
 
             {activeTransfer && (
-              <span
-                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${
-                  activeTransfer.stage === 'swept'
-                    ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]'
-                    : 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]'
-                }`}
-              >
-                {activeTransfer.stage === 'swept' ? 'Completed' : 'In Progress'}
-              </span>
+              <div className="flex shrink-0 items-center gap-2">
+                {isTestnet && (
+                  <span className="inline-flex items-center rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 text-xs font-medium text-[#92400E]">
+                    Preview
+                  </span>
+                )}
+                <span
+                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                    activeTransfer.stage === 'swept'
+                      ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]'
+                      : 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]'
+                  }`}
+                >
+                  {activeTransfer.stage === 'swept' ? 'Completed' : 'In Progress'}
+                </span>
+              </div>
             )}
           </div>
 
@@ -626,13 +689,20 @@ export function CctpBridgeView() {
                         onClick={() => setInspectedTransferId(transfer.id)}
                         className="min-w-0 flex-1 text-left cursor-pointer"
                       >
-                        <p
-                          className={`truncate text-sm font-medium ${
-                            isSelected ? 'text-[#1D4ED8]' : 'text-[#111111] hover:text-[#1D4ED8]'
-                          }`}
-                        >
-                          {transfer.recipientLabel}
-                        </p>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <p
+                            className={`truncate text-sm font-medium ${
+                              isSelected ? 'text-[#1D4ED8]' : 'text-[#111111] hover:text-[#1D4ED8]'
+                            }`}
+                          >
+                            {transfer.recipientLabel}
+                          </p>
+                          {isTestnet && (
+                            <span className="inline-flex shrink-0 items-center rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2 py-0.5 text-[10.5px] font-medium text-[#92400E]">
+                              Preview
+                            </span>
+                          )}
+                        </div>
                         <p className="mt-0.5 text-xs text-[#8A8A84]">
                           {transfer.sourceChain} · {formatRelativeTime(transfer.createdAt)}
                         </p>
