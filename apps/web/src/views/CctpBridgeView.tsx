@@ -14,6 +14,7 @@ import {
   inspectMuxedContractAddress,
 } from '../lib/muxedAddress';
 import { formatAddress, formatRelativeTime, formatUsd } from '../lib/format';
+import { CopyChip, HoverHint } from '../components/ui/Primitives';
 import type { CctpStage, CctpTransfer } from '../types/treasury';
 
 interface SourceChainOption {
@@ -21,6 +22,7 @@ interface SourceChainOption {
   label: string;
   domain: number;
   tokenMessengerV2: string;
+  usdcAddress?: string;
   explorerTxBase: string;
   explorerName: string;
   eta: string;
@@ -41,6 +43,7 @@ const SOURCE_CHAINS: SourceChainOption[] = [
     label: 'Ethereum Sepolia',
     domain: 0,
     tokenMessengerV2: '0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA',
+    usdcAddress: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238',
     explorerTxBase: 'https://sepolia.etherscan.io/tx',
     explorerName: 'Etherscan',
     eta: '~6 sec',
@@ -50,13 +53,14 @@ const SOURCE_CHAINS: SourceChainOption[] = [
     label: 'Arbitrum Sepolia',
     domain: 3,
     tokenMessengerV2: '0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA',
+    usdcAddress: '0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d',
     explorerTxBase: 'https://sepolia.arbiscan.io/tx',
     explorerName: 'Arbiscan',
     eta: '~5 sec',
   },
 ];
 
-const AMOUNT_PRESETS = [500, 2500, 10000] as const;
+const AMOUNT_PRESETS = [500, 2500, 10000, 50000] as const;
 const STAGE_ORDER: CctpStage[] = ['burn', 'attestation', 'forwarder', 'swept'];
 
 function safeContractHashHex(contractId: string): string {
@@ -97,6 +101,11 @@ export function CctpBridgeView() {
     () => SOURCE_CHAINS.find((c) => c.id === selectedChainId) ?? SOURCE_CHAINS[0],
     [selectedChainId]
   );
+
+  const selectedSourceUsdc =
+    selectedChain.id === 'Base Sepolia'
+      ? protocolConfig.baseSepoliaUsdc
+      : (selectedChain.usdcAddress ?? protocolConfig.baseSepoliaUsdc);
 
   const selectedAccount = useMemo(
     () => accounts.find((a) => a.muxId === recipientMuxId) ?? accounts[0] ?? null,
@@ -251,6 +260,23 @@ export function CctpBridgeView() {
                 );
               })}
             </div>
+
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#8A8A84]">
+              <span className="inline-flex items-center gap-1.5">
+                <span>TokenMessengerV2</span>
+                <CopyChip
+                  value={protocolConfig.baseSepoliaTokenMessengerV2}
+                  display={formatAddress(protocolConfig.baseSepoliaTokenMessengerV2, 6, 4)}
+                />
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span>USDC</span>
+                <CopyChip
+                  value={selectedSourceUsdc}
+                  display={formatAddress(selectedSourceUsdc, 6, 4)}
+                />
+              </span>
+            </div>
           </div>
 
           {/* Destination Virtual Account */}
@@ -285,10 +311,11 @@ export function CctpBridgeView() {
             </select>
 
             {selectedAccount && (
-              <div className="mt-2.5 flex items-center justify-between gap-3 rounded-lg bg-[#F5F4F0] px-3.5 py-2.5 text-xs">
-                <span className="truncate font-mono text-[#5C5C58]">
-                  {formatAddress(selectedAccount.wAddress, 12, 8)}
-                </span>
+              <div className="mt-2.5 flex items-center justify-between gap-3 rounded-lg bg-[#F5F4F0] px-3.5 py-2 text-xs">
+                <CopyChip
+                  value={selectedAccount.wAddress}
+                  display={formatAddress(selectedAccount.wAddress, 12, 8)}
+                />
                 <span className="shrink-0 font-medium text-[#111111]">
                   ID #{selectedAccount.muxId}
                 </span>
@@ -367,23 +394,34 @@ export function CctpBridgeView() {
               )}
             </div>
 
-            <button
-              type="button"
-              role="switch"
-              aria-checked={effectiveAutoSweep}
-              aria-label="Auto-sweep into yield on arrival"
-              disabled={oracle.circuitBreakerTripped}
-              onClick={() => setAutoSweepEnabled((prev) => !prev)}
-              className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 ${
-                effectiveAutoSweep ? 'bg-[#111111]' : 'bg-[#D1D0C9]'
-              }`}
+            <HoverHint
+              position="top"
+              align="right"
+              title="Atomic Arrival Auto-Sweep"
+              hint={
+                oracle.circuitBreakerTripped
+                  ? 'Paused while the SEP-40 Safety Shield is active. Bridged USDC settles safely into the liquid cash buffer.'
+                  : 'Sets the sweep bit inside Circle CCTP Domain 27 hookData so minted USDC immediately enters Blend v2.1 & RWA yield sleeves on arrival.'
+              }
             >
-              <span
-                className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${
-                  effectiveAutoSweep ? 'translate-x-6' : 'translate-x-1'
+              <button
+                type="button"
+                role="switch"
+                aria-checked={effectiveAutoSweep}
+                aria-label="Auto-sweep into yield on arrival"
+                disabled={oracle.circuitBreakerTripped}
+                onClick={() => setAutoSweepEnabled((prev) => !prev)}
+                className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 ${
+                  effectiveAutoSweep ? 'bg-[#111111]' : 'bg-[#D1D0C9]'
                 }`}
-              />
-            </button>
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${
+                    effectiveAutoSweep ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </HoverHint>
           </div>
 
           {/* Primary Submit CTA */}
@@ -487,12 +525,15 @@ export function CctpBridgeView() {
               {/* Active Transfer Summary */}
               <div className="flex items-center justify-between gap-4 rounded-xl bg-[#F5F4F0] p-4">
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-[#111111]">
+                  <p className="truncate text-sm font-semibold text-[#111111]" title={`${activeTransfer.sourceChain} → ${activeTransfer.recipientLabel}`}>
                     {activeTransfer.sourceChain} → {activeTransfer.recipientLabel}
                   </p>
-                  <p className="mt-0.5 truncate font-mono text-xs text-[#5C5C58]">
-                    {formatAddress(activeTransfer.recipientWAddress, 10, 6)}
-                  </p>
+                  <div className="mt-1">
+                    <CopyChip
+                      value={activeTransfer.recipientWAddress}
+                      display={formatAddress(activeTransfer.recipientWAddress, 10, 6)}
+                    />
+                  </div>
                 </div>
                 <div className="shrink-0 text-right">
                   <p className="font-mono text-lg font-semibold tabular-nums text-[#111111]">

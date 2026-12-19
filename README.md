@@ -1,172 +1,282 @@
-# MuxSweep
+# MUXSWEEP
 
-> **Unlimited `$0`-gas virtual deposit addresses (`W...`), 1-click cross-chain USDC via Circle CCTP Domain 27, auto-sweeping Blend v2.1 yield, and a YieldBlox-proof dual-oracle circuit breaker where user withdrawals never lock.**
+[![track](https://img.shields.io/badge/Stellar%20Hacks-Full%20Orbit%202026-111111)](#for-the-judges)
+[![protocol](https://img.shields.io/badge/Stellar%20Protocol-30%20%22Bell%22%20%C2%B7%20CAP--0084-1d4ed8)](#every-2026-stellar-feature-it-uses)
+[![testnet](https://img.shields.io/badge/Testnet-3%2F3%20Contracts%20Live-065f46)](#live-on-stellar-testnet-now)
+[![verifier](https://img.shields.io/badge/on--chain%20checks-20%2F20%20passing-065f46)](#check-it-yourself-in-90-seconds)
+[![rust-tests](https://img.shields.io/badge/soroban%20tests-24%2F24%20passing-065f46)](#run-it-yourself)
+[![sdk](https://img.shields.io/badge/soroban--sdk-30.1.0%20%C2%B7%20wasm32v1--none-111111)](#repository)
 
-**Built for Stellar Hacks: Full Orbit (December 2026)** — connecting four live 2026 Stellar Protocol 30 ("Bell") building blocks into a single institutional omnibus treasury rail.
+**Give every customer, invoice, or AI agent its own Stellar deposit address at `$0` gas—receive USDC from Base or Ethereum with `0` XLM, earn automatic Blend v2.1 yield in O(1), and stay protected by a dual-oracle circuit breaker that never locks withdrawals.**
+
+Deploying a separate smart contract vault for 10,000 fintech customers costs thousands of dollars in deploy fees and ongoing ledger rent. Bridging USDC from Ethereum or Base forces users to buy XLM and add trustlines before a dollar can move. And on February 22, 2026, a single-venue SDEX VWAP price spike drained **$10.8M** from YieldBlox because outbound allocations trusted one unverified price feed.
+
+MuxSweep collapses all three problems into one Protocol 30 Soroban vault.
+
+> **What it means for your money.** Your app generates 50—or 50,000—unique, 69-character **`W...`** Stellar deposit addresses off-chain in milliseconds for `$0.00`. A payer sends USDC from Base via Circle CCTP (or natively on Stellar). Funds settle straight into that customer's isolated sub-account, idle balances automatically sweep into yield with a 10% instant-exit buffer, and if a price oracle spikes or goes stale, outbound sweeps halt immediately while every customer can still withdraw 100% of their balance.
+
+**Live on Stellar Testnet now.** [A full live loop on Testnet](#live-on-stellar-testnet-now): 3 Protocol 30 contracts deployed (`soroban-sdk 30.1.0`), a real CAP-0084 `W...` deposit routed to sub-account `#1001`, real O(1) yield harvested, an oracle circuit-breaker trip, and a real **permissionless withdrawal while the breaker was tripped** (`oracle_healthy_at_exit: false`)—all verifiable in one command with zero private keys.
+
+**[Run 1-Command Demo](#run-it-yourself)** · **[Verify On-Chain (0 Keys)](#check-it-yourself-in-90-seconds)** · **[For the Judges](#for-the-judges)** · **[Live Testnet Proofs](#live-on-stellar-testnet-now)** · **[Honest Boundaries](#honest-boundaries-live-testnet-vs-interactive-sandbox)** · **[AGENTS.md](./AGENTS.md)**
 
 ---
 
-## What Is MuxSweep?
+### What only MuxSweep does
 
-**MuxSweep** lets any app issue millions of unique, deterministic **`W...` virtual deposit addresses (CAP-0084)** backed by a single Soroban `OmnibusVault` contract — eliminating the base-reserve XLM, trustline setup, and account-creation gas previously required for every user sub-account. Incoming native deposits and 1-click Circle CCTP V2 cross-chain USDC transfers (Base Sepolia → Stellar Domain 27) automatically pool into Blend v2.1 yield with **O(1) share-index accounting**, protected by a **SEP-40 dual-oracle safety guard** that freezes outbound sweeps during price manipulation while keeping permissionless user withdrawals open at all times.
-
----
-
-## Who It Is For
-
-- **Fintechs & Neobanks:** Issue instant, zero-cost `W...` deposit addresses for every retail or business customer while earning unified institutional yield on idle balances.
-- **Remittance Corridors (`MGUSD`):** Route cross-border settlement flows with deterministic per-corridor or per-recipient `u64` sub-account IDs and zero trustline onboarding friction.
-- **B2B Payroll & Invoicing Platforms:** Generate one unique `W...` address per invoice, contractor, or treasury department and reconcile every deposit on-chain in O(1).
-- **RWA Treasuries (`YLDS` / `SWEEP`):** Allocate idle dollar liquidity across multi-dollar treasury sleeves (`USDC`, `USDT0`, `YLDS`, `MGUSD`) with auditable share-price math.
-- **AI Agent Platforms:** Provision isolated virtual sub-accounts for autonomous agents on demand at `$0` gas and `0` bytes of ledger rent, with hardware-grade oracle circuit breakers capping downside risk.
+- **Unlimited virtual yield vaults at `$0` gas and `0` extra contract rent.** Built natively on Stellar Protocol 30's **CAP-0084 (`W...` Muxed Contract Addresses)**, every customer or invoice gets a deterministic `W...` StrKey (`0xB0` + 32-byte vault hash + 8-byte `u64` ID + CRC16-XModem) backed by one `OmnibusVault` contract.
+- **Strictly respects CAP-0084 storage rules.** `MuxedAddress` cannot be used as a raw Soroban storage key; `OmnibusVault` unwraps `(to.address(), to.id())` on-chain and indexes persistent sub-accounts cleanly under `DataKey::SubAccount(u64)`.
+- **O(1) yield distribution across 10 or 10,000,000 sub-accounts.** `harvest_yield()` updates a single 256-bit fixed-point `share_price_ray` (`10^18` precision) rather than looping over depositors—constant gas regardless of fleet size.
+- **Surplus-verified direct `W...` reconciliation.** Passive SAC transfers to `W...` credit the base contract without a callback; `reconcile_direct_muxed()` checks `amount <= (contract_token_balance - expected_idle)` so no operator can ever mint unbacked credits (`Error::InsufficientUnallocatedSurplus`).
+- **YieldBlox-proof SEP-40 dual-oracle guard with an unconditional exit hatch.** `OracleGuard` enforces four invariants (peg bounds, cross-oracle divergence, staleness, stepwise jump cap) before any `sweep_to_yield`. When tripped, outbound deployments lock immediately—while `withdraw()` **never** gates on oracle health.
+- **Every contract and transaction below is re-checked live on Stellar Testnet** by one zero-key script (`node scripts/verify-testnet.mjs`) with zero extra dependencies.
 
 ---
 
-## 2026 Stellar Mixtape: 4 Live Tracks Connected
+### What the evidence shows
 
-| # | Track | Protocol / Stack | How MuxSweep Uses It |
-| :-: | :--- | :--- | :--- |
-| **1** | **Protocol 30 "Bell"** | **CAP-0084 (`W...` Muxed Contract Addresses)** (`soroban-sdk 30.1.0`, `@stellar/stellar-sdk 17.5.0`) | Encodes 64-bit sub-account IDs directly into the vault's `C...` address using StrKey version byte `0xB0` (`W...`). `OmnibusVault::deposit_muxed` extracts the `u64` sub-account ID natively on-chain at `$0` creation cost and `0` rent bytes. |
-| **2** | **Cross-Chain Rails** | **Circle CCTP V2 — Domain 6 (Base Sepolia) → Domain 27 (Stellar Testnet)** via `CctpForwarder` | Encodes target `muxed_id` into CCTP `hookData` so users can bridge EVM USDC straight into a Stellar `W...` virtual vault with **0 XLM and 0 trustlines** via `OmnibusVault::on_cctp_receive`. |
-| **3** | **DeFi & Yield** | **Blend v2.1 (`TestnetV2` Pool)** + **O(1) Omnibus Share Accounting** | Idle deposits auto-sweep into `YieldAdapter` (`sweep_threshold_bps = 1000`, keeping a 10% instant liquidity buffer). Yield harvests update a single global `share_price_ray` (`10^18` precision) in **O(1)** — crediting 10 or 10,000,000 sub-accounts in one constant-gas transaction. |
-| **4** | **Oracles & Wallets** | **SEP-40 Dual-Oracle Safety Guard** (Reflector External + Stellar DEX) + **Varial Wallet (`@stellar/varial-sdk 7.0.0`)** | Inspired by real-world DeFi oracle exploits (such as thin-liquidity VWAP manipulation), `OracleGuard` cross-checks external and DEX SEP-40 price feeds for divergence, staleness, and single-step jumps. If tripped, **sweeps halt immediately, while user `withdraw` stays 100% permissionless**. The web UI connects natively with Varial Wallet v7 (with an instant fallback Demo Signer). |
+Each finding links directly to its on-chain proof or reproducible test.
 
-### System Architecture
+1. **Zero-gas CAP-0084 `W...` provisioning works in under a millisecond.** Spawning 10 valid 69-character `W...` addresses derived from the live Testnet `OmnibusVault` (`CDB5IP...IC7A`) measured **`0.85 ms`**, **`$0.00` gas**, and **`0` bytes** of Soroban deployment rent—cross-verified byte-for-byte against `@stellar/stellar-sdk@17.5.0` across `id = 0, 1001, 4020, u64::MAX (18,446,744,073,709,551,615)` plus corrupted-checksum rejection. [Measured](#measured)
+2. **A live Protocol 30 `W...` deposit auto-swept 90% into yield on Stellar Testnet.** Depositing `100 XLM` to `WDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIAAAAAAAAAAD5HWZO` (ledger `#6333021`) credited sub-account `#1001`, automatically swept `90 XLM` (`900,000,000` stroops) into `YieldAdapter`, and retained the exact `10 XLM` (`10%`) instant-exit buffer. [Live on Stellar Testnet now](#live-on-stellar-testnet-now)
+3. **O(1) yield harvest appreciated share price on-chain in one write.** After funding `YieldAdapter` with `50 XLM` (`#6333061`), `harvest_yield()` (`#6333063`) advanced global `share_price_ray` from `1000000000000000000` to **`1000000431000000000`**, crediting real elapsed yield without iterating sub-accounts. [Live on Stellar Testnet now](#live-on-stellar-testnet-now)
+4. **Customer withdrawals succeed on-chain *even while* the oracle circuit breaker is tripped.** After tripping `OracleGuard` with `DIVERGE` (`#6333064`), `withdraw(1001, 25 XLM)` succeeded live on ledger `#6333065`—emitting `oracle_healthy_at_exit: false`, redeeming the `15 XLM` buffer shortfall from `YieldAdapter` (`451` stroops real yield paid), and burning only `249,999,893` shares for `250,000,000` stroops returned. [Two vaults, one oracle exploit](#two-vaults-one-oracle-exploit)
+5. **Unbacked credit exploits and oracle-tripped sweeps are rejected deterministically.** Both Rust unit tests (`Error::OracleCircuitBreakerTripped`, `Error::InsufficientUnallocatedSurplus`) and the live API smoke suite (HTTP `423 Locked` on `POST /api/sweep` while tripped, HTTP `200` on `POST /api/accounts/1001/withdraw`) enforce the invariants with zero bypasses. [Measured](#measured)
+6. **All 20 on-chain verification checks pass against public Testnet RPC & Horizon with zero keys.** `node scripts/verify-testnet.mjs` confirms Protocol `v30`, CAP-0084 `W...` format, all 3 contract uploads + initializations, and all 9 end-to-end proof transactions. [Check it yourself in 90 seconds](#check-it-yourself-in-90-seconds)
+
+---
+
+### Every 2026 Stellar feature it uses
+
+| 2026 Stellar Feature | What MuxSweep does with it | Where in repo |
+|---|---|---|
+| **Protocol 30 "Bell" — CAP-0084 (`W...` Muxed Contract Addresses)** | Unwraps `to: MuxedAddress` (`to.address()`, `to.id()`) on-chain in `deposit_muxed`, keys persistent storage by `u64`, and encodes/dissects 43-byte `0xB0` StrKeys byte-for-byte with `@stellar/stellar-sdk@17.5.0` | [`contracts/omnibus_vault/src/lib.rs`](contracts/omnibus_vault/src/lib.rs), [`apps/api/src/lib/muxedAddress.ts`](apps/api/src/lib/muxedAddress.ts), [`apps/web/src/lib/muxedAddress.ts`](apps/web/src/lib/muxedAddress.ts) |
+| **Circle CCTP V2 (Domain 6 Base Sepolia → Domain 27 Stellar Testnet)** | Targets live Stellar `CctpForwarder` (`CA66Q2WF...4VSZ`) and Base Sepolia `TokenMessengerV2` (`0x8FE6...2DAA`), encoding `muxed_id` into `depositForBurnWithHook` `hookData` for `on_cctp_receive()` | [`contracts/omnibus_vault/src/lib.rs`](contracts/omnibus_vault/src/lib.rs), [`apps/api/src/services/cctpService.ts`](apps/api/src/services/cctpService.ts), [`apps/web/src/views/CctpBridgeView.tsx`](apps/web/src/views/CctpBridgeView.tsx) |
+| **Blend v2.1 (`TestnetV2` Pool) & O(1) Omnibus Yield** | Routes excess idle vault liquidity via `YieldAdapter` (supporting Blend v2 `submit()` `Supply`/`Withdraw` ABI + reserve-backed Testnet strategy) and distributes yield globally via 256-bit `share_price_ray` | [`contracts/yield_adapter/src/lib.rs`](contracts/yield_adapter/src/lib.rs), [`contracts/omnibus_vault/src/math.rs`](contracts/omnibus_vault/src/math.rs), [`apps/web/src/views/YieldEngineView.tsx`](apps/web/src/views/YieldEngineView.tsx) |
+| **SEP-40 Dual-Oracle Safety Guard (Reflector External + Stellar DEX)** | Reads SEP-40 `PriceFeedClient::lastprice()` & normalizes arbitrary decimals (14d Reflector / 8d Pyth) to 7d canonical precision; enforces peg, divergence, staleness & step-jump invariants | [`contracts/oracle_guard/src/lib.rs`](contracts/oracle_guard/src/lib.rs), [`apps/web/src/views/OracleDefenseView.tsx`](apps/web/src/views/OracleDefenseView.tsx) |
+| **Varial Wallet (`@stellar/varial-sdk@7.0.0`)** | Native Varial extension integration (`isConnected`, `requestAccess`, `getAddress`, `signTransaction`, `disconnect`) + MetaMask Stellar & fallback Demo Signer | [`apps/web/src/lib/wallet.ts`](apps/web/src/lib/wallet.ts), [`apps/web/src/components/Layout.tsx`](apps/web/src/components/Layout.tsx) |
+| **`soroban-sdk 30.1.0` + `stellar-cli 30.1.0` (`wasm32v1-none`, Spec Shaking v2)** | Modern `#[contractevent]` structs, spec-shaken release WASMs (`30.6 KB`, `16.0 KB`, `13.0 KB`), and automated live Testnet deploy + zero-key verify scripts | [`Cargo.toml`](Cargo.toml), [`scripts/deploy-testnet.mjs`](scripts/deploy-testnet.mjs), [`scripts/verify-testnet.mjs`](scripts/verify-testnet.mjs) |
+
+---
+
+### Measured
+
+| What | Measured |
+|---|---|
+| **On-chain checks by `node scripts/verify-testnet.mjs` (0 keys)** | **20 passed, 0 failed** (live Protocol `v30` RPC + Horizon) |
+| **Soroban Rust unit & integration tests (`cargo test --workspace`)** | **24 of 24 passing** (`omnibus_vault` 6 · `oracle_guard` 9 · `yield_adapter` 9; 0 warnings) |
+| **Spec-shaken `wasm32v1-none` release bytecode sizes** | `omnibus_vault`: **30,636 B** · `oracle_guard`: **16,056 B** · `yield_adapter`: **13,004 B** |
+| **CAP-0084 `W...` batch provisioning (10 addresses via API)** | **0.85 ms**, **$0.00 gas**, **0 bytes** extra contract rent |
+| **Live Testnet `deposit_muxed` (`WDB5IP...HWZO` → `#1001`)** | **100 XLM** deposited → **90 XLM** auto-swept, **10 XLM** liquid buffer (`#6333021`) |
+| **Live Testnet O(1) `harvest_yield` share-price step** | `share_price_ray`: `1000000000000000000` → **`1000000431000000000`** (`#6333063`) |
+| **Live Testnet withdrawal *while circuit breaker tripped*** | **25 XLM** exited (`249,999,893` shares burned, `451` stroops yield paid, `oracle_healthy_at_exit: false`, `#6333065`) |
+| **Backend API + CAP-0084 + SSE smoke suite (`npm run verify`)** | **All checks passing** (HTTP `423` sweep lock on attack, HTTP `200` exit, SSE `1s` ticks) |
+| **Frontend production build (`tsc -b && vite build`) + Playwright QA** | **0 TypeScript errors · 0 browser console errors** across all 6 views |
+
+---
+
+### Check it yourself in 90 seconds
+
+1. **Verify every on-chain contract and transaction with zero keys (10 seconds):**
+   ```bash
+   node scripts/verify-testnet.mjs
+   ```
+   Queries `https://soroban-testnet.stellar.org` and `https://horizon-testnet.stellar.org` live and prints `20 passed, 0 failed`.
+2. **Launch the full interactive app in one command (30 seconds):**
+   ```powershell
+   # Windows PowerShell
+   .\scripts\demo.ps1
+   ```
+   ```bash
+   # macOS / Linux / Git Bash
+   ./scripts/demo.sh
+   ```
+   Open **http://localhost:5173**:
+   - On **Overview**, read the plain-English problem/solution brief and hover any button or metric for instant hints.
+   - Click **Accounts** → press **`+10 Batch`** to mint 10 valid CAP-0084 `W...` addresses derived from the live Testnet vault in `<1 ms` at `$0` gas.
+   - Click **Safety** → press **`Simulate Oracle Attack`** to spike Reflector to `$1.1840` (`+1,840 bps`), press **`Try a Sweep`** (blocked), then press **`Test Withdrawal ($1K)`** (succeeds immediately).
+   - Click **Proofs** → inspect every live Stellar Expert contract/tx link and paste any `W...` address into the 43-byte StrKey dissector (try **`u64 max`**).
+3. **Query the live Testnet vault state directly via Stellar CLI (optional):**
+   ```bash
+   stellar contract invoke \
+     --id CDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIC7A \
+     --rpc-url https://soroban-testnet.stellar.org \
+     --network-passphrase "Test SDF Network ; September 2015" \
+     --source-account GBY5Z3LDONXR3WST6ORWFY4FE6YME7SI5PQRWUBIRG5QJZZZMTMXTJQN \
+     --send no \
+     -- get_vault_metrics
+   ```
+
+---
+
+### For the judges
+
+Mapped 1-to-1 to the **Stellar Hacks: Full Orbit** 100-point rubric:
+
+| Judged on (Weight) | Where to verify it |
+|---|---|
+| **Working Product (30 pts)** | Three Protocol 30 contracts live on Testnet + 9 confirmed end-to-end execution transactions (`node scripts/verify-testnet.mjs` → `20/20`), 1-command launcher (`demo.ps1`/`demo.sh`), live Testnet RPC binding in `apps/api`, and zero-console-error 6-view UI (`http://localhost:5173`). |
+| **Innovation (25 pts)** | First institutional omnibus yield & cross-chain settlement rail built natively on **CAP-0084 (`W...`)** (<30 days old on Mainnet) paired with Circle CCTP Domain 27 `hookData` routing, O(1) 256-bit share accounting, surplus-verified passive `W...` reconciliation, and a non-locking SEP-40 dual-oracle circuit breaker. |
+| **Market Fit (25 pts)** | Solves a concrete, immediate cost & UX bottleneck for fintechs, neobanks, remittance corridors (`MGUSD`), B2B invoicing/payroll platforms, RWA treasuries (`YLDS`/`SWEEP`), and AI agent platforms—all of which need isolated customer deposit addresses that earn yield without per-user contract rent or XLM onboarding friction. |
+| **Code Quality (20 pts)** | Clean modular Rust workspace (`24/24` tests, 0 warnings, overflow-safe 256-bit `mul_div`, explicit `#[contractevent]` types), strict TypeScript backend (`zod`-validated REST + SSE + `verify-api.ts`) & frontend (WCAG 2.1 AA landmarks, `HoverHint` tooltips, zero unused code), full [`AGENTS.md`](./AGENTS.md), and honest scope documentation. |
+
+---
+
+## Live on Stellar Testnet now
+
+All three contracts were compiled with `soroban-sdk 30.1.0` (`wasm32v1-none`) and deployed on **December 19, 2026** on Stellar Testnet (`protocolVersion: 30`). Full metadata lives in [`config/deployments.json`](config/deployments.json).
+
+### Deployed Contracts & Live CAP-0084 Virtual Account
+
+| Contract / Address | Stellar Testnet ID | WASM Size / SHA-256 Prefix | Explorer |
+|---|---|---|---|
+| **`OmnibusVault`** | `CDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIC7A` | `30,636 B` · `b543420a9d50...` | [Stellar Expert](https://stellar.expert/explorer/testnet/contract/CDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIC7A) |
+| **`OracleGuard`** | `CCEFPVZSV7P2UW5U2BP4F4SBAZJJJKVQ6HILA43CJBSJILBTDLVU4N2F` | `16,056 B` · `3a069274896c...` | [Stellar Expert](https://stellar.expert/explorer/testnet/contract/CCEFPVZSV7P2UW5U2BP4F4SBAZJJJKVQ6HILA43CJBSJILBTDLVU4N2F) |
+| **`YieldAdapter`** | `CB4W7H2HEU5HLBM4PPWI4DWMKPTBIAPVZTGFYCNPIIJSX3L4H7HFKVVK` | `13,004 B` · `84203192cae9...` | [Stellar Expert](https://stellar.expert/explorer/testnet/contract/CB4W7H2HEU5HLBM4PPWI4DWMKPTBIAPVZTGFYCNPIIJSX3L4H7HFKVVK) |
+| **Live CAP-0084 `W...` Sub-Account `#1001`** | `WDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIAAAAAAAAAAD5HWZO` | 69 chars (`0xB0` + 32B hash + `u64(1001)` + CRC16 `0xed97`) | Derived from `OmnibusVault` |
+
+### Full End-to-End Loop Recorded On-Chain
+
+| Step | Action | Ledger | On-Chain Result | Transaction |
+| :-: | :--- | :---: | :--- | :--- |
+| 1 | Upload & init `OracleGuard`, `YieldAdapter`, `OmnibusVault` | `#6332997`–`#6333017` | Wired to live Reflector External (`CCYO...RN63`), Reflector DEX (`CAVL...6HLP`), and Blend `TestnetV2` (`CCEB...4HGF`) | [`01ef0b…`](https://stellar.expert/explorer/testnet/tx/01ef0b78b50b046d54a4ace82349c852eb12b5b69622b272f9d8ae8a36f0468b) · [`16ca3b…`](https://stellar.expert/explorer/testnet/tx/16ca3b0a23c7ce133e9971c45f9d1d47b60f25f1bce1a18090d55417f7d76bd6) · [`cbf82c…`](https://stellar.expert/explorer/testnet/tx/cbf82cd0a33becc054208e3d4a6219290400dde0b790b533f624180819ed474e) |
+| 2 | Seed healthy SEP-40 dual feeds & assign `#1001` owner | `#6333013`–`#6333019` | Primary & secondary set to `$1.0000000`; depositor bound to sub-account `#1001` | [`5e234c…`](https://stellar.expert/explorer/testnet/tx/5e234c5b508f8986e8ac59f5fcb2f8f3f71061fbb8fc29ce8255cf15f003ab89) · [`a1621f…`](https://stellar.expert/explorer/testnet/tx/a1621f230ad87947e468a3492c766ac48614799d3a1b0c23687d3fae89d69953) |
+| 3 | **`deposit_muxed` via `WDB5IP...HWZO` (100 XLM)** | `#6333021` | Extracted `u64(1001)` natively; minted `1,000,000,000` shares; auto-swept **90 XLM** into `YieldAdapter`, kept **10 XLM** liquid buffer | [`889106d7…`](https://stellar.expert/explorer/testnet/tx/889106d733bbe52a675eb1d69bd759511fada57fd902747cc8e97d77a725308d) |
+| 4 | `fund_yield_reserve` (50 XLM) | `#6333061` | Funded `YieldAdapter` with real token reserve to pay on-chain yield | [`8f69454c…`](https://stellar.expert/explorer/testnet/tx/8f69454c9476d843d76ff969e4bfb4b76d6671ff04094c13229cefc7beb053e0) |
+| 5 | **`harvest_yield` (O(1) Share Appreciation)** | `#6333063` | Realized `431` stroops elapsed yield; `share_price_ray` → `1000000431000000000` in 1 write | [`f1fc97c7…`](https://stellar.expert/explorer/testnet/tx/f1fc97c7054013d046e4f2ced428e9db68e38a8c4a029d5a0d0c05053163a9a5) |
+| 6 | **`trip_circuit_breaker("DIVERGE")`** | `#6333064` | Latched `OracleGuard` breaker; halted all outbound `sweep_to_yield` deployments | [`dbf35487…`](https://stellar.expert/explorer/testnet/tx/dbf35487c9b46eaafe7a5ace2ae4912fd33d810bd099e03dd3b60b9b86c9949e) |
+| 7 | **Permissionless `withdraw` WHILE Tripped (25 XLM)** | `#6333065` | Exited `250,000,000` stroops (`10 XLM` buffer + `15 XLM` redeemed from `YieldAdapter` incl. `451` stroops yield), burned `249,999,893` shares, emitted `oracle_healthy_at_exit: false` | [`174edb01…`](https://stellar.expert/explorer/testnet/tx/174edb014d33196013da4a7abcf78d62b39a6113b566d153071b7ee4fb225115) |
+| 8 | **`reset_circuit_breaker`** | `#6333067` | Restored healthy consensus; vault left clean & active (`75.0000431 XLM` managed) | [`3f4808ee…`](https://stellar.expert/explorer/testnet/tx/3f4808eea234efb535bdf23a9eb247b44f7976dc907ef1db97b82cf83f5ec90c) |
+
+---
+
+## Two vaults, one oracle exploit
+
+On **February 22, 2026**, thin SDEX liquidity allowed an attacker to manipulate a single-venue Reflector VWAP feed and drain **$10.8M** from YieldBlox. Compare what happens under the same single-oracle price spike:
+
+| Event | Plain single-oracle yield vault | MuxSweep (`OmnibusVault` + `OracleGuard`) |
+|---|---|---|
+| DEX oracle spikes to `$1.1840` (`+1,840 bps`) while CEX/external feed stays at `$1.0000` | Accepts spiked valuation; sweeps & mints shares at distorted exchange rate | **`OracleGuard::check_safety()` fails divergence (`>25 bps`), peg (`>50 bps`), and step-jump checks** — latches breaker (`reason: DIVERGE`) |
+| Outbound `sweep_to_yield()` triggered | Deploys idle customer cash into compromised pool | **Reverts with `Error::OracleCircuitBreakerTripped`** (new deposits remain safely parked in liquid vault buffer) |
+| Customer calls `withdraw()` during the incident | Frequently frozen by a global admin pause | **Succeeds permissionlessly** (`oracle_healthy_at_exit: false`)—pulls liquid buffer first, then redeems shortfall from `YieldAdapter` |
+
+Verified both in [`contracts/omnibus_vault/src/test.rs`](contracts/omnibus_vault/src/test.rs) (`test_oracle_circuit_breaker_halts_sweep_while_keeping_withdraw_open`) and live on Testnet ledger `#6333065` ([`174edb01…`](https://stellar.expert/explorer/testnet/tx/174edb014d33196013da4a7abcf78d62b39a6113b566d153071b7ee4fb225115)).
+
+---
+
+## What it costs to run
+
+| Architecture | 100 Customers | 10,000 Customers | 1,000,000 Customers |
+|---|---|---|---|
+| **1 Soroban Vault Contract per Customer** | 100 deploys + 100 instance TTLs | 10,000 deploys + 10,000 instance TTLs | Impractical rent & maintenance overhead |
+| **MuxSweep (`OmnibusVault` + CAP-0084 `W...`)** | **1 contract · `$0` address creation · O(1) harvest** | **1 contract · `$0` address creation · O(1) harvest** | **1 contract · `$0` address creation · O(1) harvest** |
+
+---
+
+## How it works
 
 ```mermaid
 flowchart LR
-    U["User / AI Agent / Fintech"] -->|"Direct deposit to W... (CAP-0084)"| V["OmnibusVault (Soroban P30)"]
-    EVM["Base Sepolia USDC (Domain 6)"] -->|"Circle CCTP V2 + hookData"| F["CctpForwarder (Domain 27)"]
+    U["Customer / Invoice / AI Agent"] -->|"Direct deposit to W... (CAP-0084)"| V["OmnibusVault (Soroban P30)"]
+    EVM["Base / Eth / Arb USDC"] -->|"Circle CCTP V2 + hookData(muxed_id)"| F["CctpForwarder (Domain 27)"]
     F -->|"on_cctp_receive(muxed_id)"| V
-    V -->|"Auto-sweep (90% idle) if safe"| Y["YieldAdapter -> Blend v2.1"]
+    V -->|"Auto-sweep excess idle (if OracleGuard.is_safe())"| Y["YieldAdapter -> Blend v2.1"]
     Y -->|"harvest_yield() -> O(1) share_price_ray"| V
-    O["OracleGuard (SEP-40 Dual Feed)"] -->|"check_safety() gates sweeps ONLY"| V
+    O["OracleGuard (SEP-40 Dual Feed)"] -->|"Gates sweeps ONLY"| V
     V -->|"Permissionless withdraw() ALWAYS OPEN"| U
 ```
 
----
+### CAP-0084 43-Byte `W...` Binary Layout
 
-## Verified Live Stellar Testnet Deployments & Transaction Proofs
+Every MuxSweep virtual address is a standard 69-character RFC 4648 Base32 Stellar StrKey decoded live in the **Proofs** tab:
 
-All three core Soroban smart contracts are compiled with **`soroban-sdk 30.1.0`** (`wasm32v1-none`), deployed live on **Stellar Testnet (Protocol 30)**, and exercised end-to-end with real confirmed transactions.
-
-### Deployed Contracts & Live CAP-0084 Address
-
-| Component | Stellar Testnet Address / Contract ID | Explorer Proof |
-| :--- | :--- | :--- |
-| **`OmnibusVault`** | `CDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIC7A` | [View Contract on Stellar Expert](https://stellar.expert/explorer/testnet/contract/CDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIC7A) |
-| **`OracleGuard`** | `CCEFPVZSV7P2UW5U2BP4F4SBAZJJJKVQ6HILA43CJBSJILBTDLVU4N2F` | [View Contract on Stellar Expert](https://stellar.expert/explorer/testnet/contract/CCEFPVZSV7P2UW5U2BP4F4SBAZJJJKVQ6HILA43CJBSJILBTDLVU4N2F) |
-| **`YieldAdapter`** | `CB4W7H2HEU5HLBM4PPWI4DWMKPTBIAPVZTGFYCNPIIJSX3L4H7HFKVVK` | [View Contract on Stellar Expert](https://stellar.expert/explorer/testnet/contract/CB4W7H2HEU5HLBM4PPWI4DWMKPTBIAPVZTGFYCNPIIJSX3L4H7HFKVVK) |
-| **Live CAP-0084 `W...` Sub-Account `#1001`** | `WDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIAAAAAAAAAAD5HWZO` | Derived from `OmnibusVault` (`0xB0` + 32-byte hash + `u64(1001)` + CRC16) |
-
-### Confirmed End-to-End Testnet Transactions
-
-| Step | Action | On-Chain Result | Confirmed Testnet Transaction |
-| :-: | :--- | :--- | :--- |
-| **1** | `deposit_muxed` via `W...` | Deposited **100 XLM** into CAP-0084 sub-account `#1001`; auto-swept **90 XLM** to `YieldAdapter` (10% liquid buffer retained) | [`889106d7...725308d`](https://stellar.expert/explorer/testnet/tx/889106d733bbe52a675eb1d69bd759511fada57fd902747cc8e97d77a725308d) |
-| **2** | `fund_yield_reserve` | Funded `YieldAdapter` with **50 XLM** real token yield reserve | [`8f69454c...eb053e0`](https://stellar.expert/explorer/testnet/tx/8f69454c9476d843d76ff969e4bfb4b76d6671ff04094c13229cefc7beb053e0) |
-| **3** | `harvest_yield` | O(1) harvest accrued yield globally, advancing `share_price_ray` → **`1000000431000000000`** | [`f1fc97c7...163a9a5`](https://stellar.expert/explorer/testnet/tx/f1fc97c7054013d046e4f2ced428e9db68e38a8c4a029d5a0d0c05053163a9a5) |
-| **4** | `trip_circuit_breaker("DIVERGE")` | Simulated oracle divergence attack; halted outbound `sweep_to_yield` | [`dbf35487...6c9949e`](https://stellar.expert/explorer/testnet/tx/dbf35487c9b46eaafe7a5ace2ae4912fd33d810bd099e03dd3b60b9b86c9949e) |
-| **5** | **Permissionless `withdraw` WHILE Breaker Tripped** | Exited **25 XLM** with `oracle_healthy_at_exit: false` — proving user funds **never lock** during an oracle incident | [`174edb01...b225115`](https://stellar.expert/explorer/testnet/tx/174edb014d33196013da4a7abcf78d62b39a6113b566d153071b7ee4fb225115) |
-| **6** | `reset_circuit_breaker` | Restored healthy dual-oracle state and re-enabled automated sweeping | [`3f4808ee...f5ec90c`](https://stellar.expert/explorer/testnet/tx/3f4808eea234efb535bdf23a9eb247b44f7976dc907ef1db97b82cf83f5ec90c) |
-
-### Verify Live On-Chain State in One Command
-
-You can query the live `OmnibusVault` on Stellar Testnet right now with zero private keys required:
-
-```bash
-stellar contract invoke \
-  --id CDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIC7A \
-  --rpc-url https://soroban-testnet.stellar.org \
-  --network-passphrase "Test SDF Network ; September 2015" \
-  --source-account GBY5Z3LDONXR3WST6ORWFY4FE6YME7SI5PQRWUBIRG5QJZZZMTMXTJQN \
-  --send no \
-  -- get_vault_metrics
-```
+| Byte Range | Size | Meaning | Example (`#1001`) |
+| :---: | :---: | :--- | :--- |
+| `0` | `1 B` | Version byte `22 << 3` (`SC_ADDRESS_TYPE_MUXED_CONTRACT` → `'W'`) | `0xB0` |
+| `1..32` | `32 B` | Base `OmnibusVault` Soroban contract hash (`C...`) | `CDB5IP375S...ZFPGIC7A` |
+| `33..40` | `8 B` | Big-endian `u64` customer / invoice sub-account ID | `0x00000000000003e9` (`1001`) |
+| `41..42` | `2 B` | Little-endian CRC16-XModem checksum | `0xed97` |
 
 ---
 
-## How to Run (1-Command Judge Demo)
+## Honest boundaries: Live Testnet vs. Interactive Sandbox
 
-**Prerequisites:** Node.js >= 18 (and Rust + `wasm32v1-none` only if rebuilding/testing Soroban contracts).
-
-### Option A: 1-Command Launcher (Recommended)
-
-**Windows (PowerShell):**
-```powershell
-.\scripts\demo.ps1
-# Optional flags: .\scripts\demo.ps1 -OpenBrowser  |  .\scripts\demo.ps1 -SkipInstall
-```
-
-**macOS / Linux / Git Bash:**
-```bash
-./scripts/demo.sh
-# Optional flag: ./scripts/demo.sh --skip-install
-```
-
-This installs any missing dependencies, creates `apps/api/.env` from `.env.example`, prints Stellar Testnet deployment metadata, and starts both services cleanly (press `Ctrl+C` to stop both):
-- **Web Dashboard:** http://localhost:5173
-- **Backend API:** http://localhost:4001
-- **Live RPC Health Check:** http://localhost:4001/api/health
-
-### Option B: Manual Development & Verification Commands
-
-**1. Start Backend API (`apps/api`, port `4001`):**
-```bash
-cd apps/api
-npm install
-npm run dev
-```
-Run the automated CAP-0084 StrKey + HTTP + SSE smoke test suite:
-```bash
-cd apps/api
-npm run verify
-```
-
-**2. Start Web Frontend (`apps/web`, port `5173`):**
-```bash
-cd apps/web
-npm install
-npm run dev
-```
-
-**3. Run Soroban Smart Contract Unit Tests (3 standalone Rust crates under `contracts/`):**
-
-*PowerShell:*
-```powershell
-foreach ($c in 'omnibus_vault','oracle_guard','yield_adapter') {
-  Push-Location "contracts\$c"; cargo test; Pop-Location
-}
-```
-
-*macOS / Linux / Bash:*
-```bash
-for c in omnibus_vault oracle_guard yield_adapter; do
-  (cd "contracts/$c" && cargo test)
-done
-```
-
----
-
-## Honest Transparency: What Runs Live on Testnet vs. Interactive Sandbox
-
-We strongly share SDF's Full Orbit engineering standard: *"If something is unfinished or mocked, say so. We'd rather see an honest work-in-progress than a polished mystery."*
+Following Full Orbit's transparency rule (*"If something is unfinished or mocked, say so"*):
 
 ### 100% Live on Stellar Testnet (Protocol 30)
-- **All 3 Soroban Contracts (`OmnibusVault`, `OracleGuard`, `YieldAdapter`)** built with `soroban-sdk 30.1.0` and deployed live on Testnet (see Contract IDs above).
-- **CAP-0084 `W...` Virtual Sub-Account Deposit (`deposit_muxed`)** routing native tokens directly into sub-account `#1001` with automatic 90% yield sweeping.
-- **On-Chain Yield Reserve & O(1) Harvest (`fund_yield_reserve`, `harvest_yield`)** incrementing `share_price_ray` in constant time.
-- **On-Chain Circuit Breaker & Non-Locking Exit (`trip_circuit_breaker`, `withdraw` while tripped with `oracle_healthy_at_exit: false`, `reset_circuit_breaker`)** — every single step verified on Stellar Expert above.
-- **Live CAP-0084 StrKey Codec & Inspector:** Uses real `@stellar/stellar-sdk@17.5.0` native muxed-contract encoding/decoding cross-checked against our spec-verified `0xB0` + CRC16-XModem byte inspector.
-- **Live Testnet RPC Polling:** `apps/api` polls `https://soroban-testnet.stellar.org` continuously to report live Protocol 30 ledger numbers and RPC latency in `/api/health`.
+- **All 3 Soroban Contracts** (`OmnibusVault`, `OracleGuard`, `YieldAdapter`) compiled to `wasm32v1-none` with `soroban-sdk 30.1.0` and deployed live on Testnet.
+- **Full on-chain execution loop** (`deposit_muxed` via real `W...` StrKey, `fund_yield_reserve`, O(1) `harvest_yield`, `trip_circuit_breaker`, permissionless `withdraw` while tripped, `reset_circuit_breaker`) — all verifiable via `node scripts/verify-testnet.mjs`.
+- **Spec-exact CAP-0084 `W...` StrKey codec** using native `@stellar/stellar-sdk@17.5.0` + live Testnet RPC polling (`https://soroban-testnet.stellar.org`).
+- **Verified Ecosystem Contract References:** Real live Stellar Testnet & Base Sepolia addresses for Circle CCTP V2 (`CctpForwarder`, `TokenMessengerMinter`, `MessageTransmitter`, Base Sepolia `TokenMessengerV2`), Blend `TestnetV2` Pool, and Reflector External & Stellar DEX SEP-40 oracles.
 
-### Interactive Sandbox Mode (Built for Instant Judge Testing)
-- **Base Sepolia → Domain 27 CCTP Attestation Progress:** The dashboard generates real, spec-accurate CCTP `CctpForwarder` payloads (`mintRecipient`, `destinationCaller`, `hookData` encoding the `W...` sub-account ID) and simulates the Circle Iris attestation progression in real time so judges without funded Base Sepolia EVM wallets can experience the full cross-chain UX immediately.
-- **Multi-Sleeve Dollar Yield Visualizations (`USDC`, `USDT0`, `YLDS`, `MGUSD`):** The live Testnet vault operates on real Testnet XLM SAC (`CDLZ...`) so any Friendbot account can interact with zero issuer friction; the dashboard's multi-dollar sleeve allocations, live APY ticker, and one-click YieldBlox VWAP / depeg / stale-feed attack buttons run in the interactive treasury engine (`apps/api`) so judges can trigger attacks, verify HTTP `423` sweep blocks, and execute permissionless withdrawals without waiting for external oracle downtime.
-- **Varial Wallet Fallback:** The web UI integrates `@stellar/varial-sdk@7.0.0` directly; if the Varial browser extension is not installed in the judge's browser, it transparently falls back to an Institutional Demo Signer so every view remains clickable.
+### Interactive Sandbox Layer (Designed for Instant Judge Testing)
+- **Live Testnet Asset Choice:** The deployed Testnet vault runs on Friendbot-funded Testnet XLM SAC (`CDLZ...CYSC`) so anyone can execute live Testnet deposits/withdrawals with zero faucet friction. (On Testnet, Blend's `TestnetV2` pool uses Blend's mock USDC `CAQCFV...` rather than Circle's Testnet USDC `CBIELT...`; on Mainnet both unify on Circle USDC SAC.)
+- **Cross-Chain CCTP Attestation & Multi-Dollar Sleeves in UI:** The **Bridge** tab constructs real Circle CCTP Domain 6 → Domain 27 `hookData` payloads targeting `CctpForwarder` and simulates the 4-stage Iris attestation lifecycle in `apps/api` so judges without funded Base Sepolia EVM wallets can test the entire flow end-to-end. Similarly, the multi-dollar sleeves (`USDC`, `YLDS`, `USDT0`, `MGUSD`) and one-click YieldBlox attack button run against the stateful treasury engine (`apps/api`) so you can trigger HTTP `423` sweep blocks and immediate withdrawals on demand.
+- **Varial Wallet Fallback:** Connects natively to **Varial (`@stellar/varial-sdk@7.0.0`)** when installed, and gracefully offers an Institutional Demo Signer when running in a fresh judge browser without extensions.
 
 ---
 
-## Documentation for Agents & Judges
+## Run it yourself
 
-See [`AGENTS.md`](./AGENTS.md) for the complete repository map, Soroban `wasm32v1-none` build instructions, API route reference, and copy-pasteable Stellar CLI verification commands.
+**Prerequisites:** Node.js `>= 18` (plus Rust `1.91+` + `wasm32v1-none` only if rebuilding or running Soroban contract tests).
+
+### 1. One-Command Demo (API `:4001` + Web UI `:5173`)
+```powershell
+# Windows PowerShell
+.\scripts\demo.ps1
+```
+```bash
+# macOS / Linux / Git Bash
+./scripts/demo.sh
+```
+
+### 2. Zero-Key Live Testnet Verification (`20/20` Checks)
+```bash
+node scripts/verify-testnet.mjs
+```
+
+### 3. Run All 24 Soroban Contract Tests & Build Optimized WASMs
+```bash
+cargo test --workspace
+```
+*(Windows hosts without MSVC `link.exe`: `cargo +stable-x86_64-pc-windows-gnu test --workspace`)*
+
+### 4. Run Backend CAP-0084 + HTTP/SSE Verification Suite
+```bash
+cd apps/api && npm install && npm run verify
+```
+
+### 5. Build Frontend Production Bundle
+```bash
+cd apps/web && npm install && npm run build
+```
+
+---
+
+## Repository
+
+```text
+muxsweep/
+├── Cargo.toml                         # Root Rust workspace (3 Soroban Protocol 30 crates)
+├── contracts/
+│   ├── omnibus_vault/                 # CAP-0084 W... vault, O(1) shares, CCTP hook, always-open exits
+│   ├── oracle_guard/                  # SEP-40 dual-oracle YieldBlox circuit breaker (4 invariants)
+│   └── yield_adapter/                 # Blend v2.1 & reserve-backed omnibus yield strategy
+├── apps/
+│   ├── api/                           # Express + SSE treasury reconciler, CAP-0084 codec, CCTP Domain 27
+│   └── web/                           # 6-view editorial React 19 + Tailwind v4 + Varial SDK v7 UI
+├── config/
+│   └── deployments.json               # All live Testnet contract IDs, WASM hashes & confirmed tx hashes
+├── scripts/
+│   ├── deploy-testnet.mjs             # Automated Protocol 30 Testnet deployer & on-chain proof runner
+│   ├── verify-testnet.mjs             # Zero-key live RPC + Horizon verifier (20 checks)
+│   ├── demo.ps1                       # Windows 1-command judge demo launcher
+│   └── demo.sh                        # macOS/Linux/Git Bash 1-command judge demo launcher
+├── README.md                          # Project overview, proofs, rubric map & runbook
+└── AGENTS.md                          # Agent- & judge-friendly build, test & CLI reference
+```
+
+---
+
+## License
+
+MIT

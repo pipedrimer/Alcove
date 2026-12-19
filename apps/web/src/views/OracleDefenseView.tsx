@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
 import {
+  Activity,
+  Ban,
   CheckCircle2,
   ExternalLink,
   Lock,
@@ -19,8 +21,9 @@ import {
   YAxis,
 } from 'recharts';
 import { useTreasury } from '../store/treasuryStore';
-import { formatNumber } from '../lib/format';
-import type { OracleFeed } from '../types/treasury';
+import { HoverHint } from '../components/ui/Primitives';
+import { formatNumber, formatRelativeTime } from '../lib/format';
+import type { OracleFeed, SettlementEvent } from '../types/treasury';
 
 const FEED_LABELS: Record<string, string> = {
   'feed-reflector': 'Reflector External',
@@ -73,13 +76,60 @@ export function OracleDefenseView() {
     simulateYieldBloxAttack,
     resetOracleCircuitBreaker,
     setMaxDeviationBps,
+    triggerOmnibusSweep,
     withdrawFromAccount,
     accounts,
+    events,
     protocolConfig,
   } = useTreasury();
 
   const isTripped = oracle.circuitBreakerTripped;
   const isSpreadOverLimit = oracle.currentDeviationBps > oracle.maxDeviationBps;
+
+  const shieldEvents = useMemo(
+    () =>
+      events
+        .filter(
+          (evt) =>
+            evt.type === 'oracle_trip' ||
+            evt.type === 'oracle_reset' ||
+            evt.type === 'sweep'
+        )
+        .slice(0, 8),
+    [events]
+  );
+
+  const getEventBadge = (evt: SettlementEvent): { label: string; className: string } => {
+    if (evt.type === 'oracle_reset') {
+      return {
+        label: 'Reset',
+        className: 'bg-[#ECFDF5] text-[#065F46]',
+      };
+    }
+    if (evt.type === 'oracle_trip') {
+      const isBlockedSweep = evt.title.toLowerCase().includes('blocked') || evt.title.toLowerCase().includes('sweep');
+      if (isBlockedSweep) {
+        return {
+          label: 'Blocked',
+          className: 'bg-[#FFFBEB] text-[#92400E]',
+        };
+      }
+      return {
+        label: 'Tripped',
+        className: 'bg-[#FEF2F2] text-[#B91C1C]',
+      };
+    }
+    if (evt.status === 'blocked') {
+      return {
+        label: 'Blocked',
+        className: 'bg-[#FFFBEB] text-[#92400E]',
+      };
+    }
+    return {
+      label: 'Healthy',
+      className: 'bg-[#F5F4F0] text-[#5C5C58]',
+    };
+  };
 
   const primaryFundedAccount = useMemo(
     () =>
@@ -190,33 +240,69 @@ export function OracleDefenseView() {
 
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             {!isTripped ? (
-              <button
-                type="button"
-                onClick={simulateYieldBloxAttack}
-                className="pressable inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#DC2626] px-4 text-sm font-medium text-white hover:bg-[#B91C1C] cursor-pointer"
+              <HoverHint
+                title="Simulate Oracle Attack"
+                hint="Injects a +1,840 bps price spike on Reflector (like the Feb 2026 YieldBlox exploit) to test the SEP-40 circuit breaker live."
+                position="bottom"
+                align="right"
               >
-                <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-                Simulate Oracle Attack
-              </button>
+                <button
+                  type="button"
+                  onClick={simulateYieldBloxAttack}
+                  className="pressable inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#DC2626] px-4 text-sm font-medium text-white hover:bg-[#B91C1C] cursor-pointer"
+                >
+                  <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+                  Simulate Oracle Attack
+                </button>
+              </HoverHint>
             ) : (
               <>
-                <button
-                  type="button"
-                  onClick={handleTestWithdrawal}
-                  disabled={!primaryFundedAccount}
-                  className="pressable inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[#DCDCD6] bg-white px-4 text-sm font-medium text-[#111111] hover:bg-[#F5F4F0] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                <HoverHint
+                  title="Verify Sweeps Are Blocked"
+                  hint="Attempts an outbound yield sweep while the breaker is tripped so you can confirm OracleGuard rejects it."
+                  position="bottom"
+                  align="right"
                 >
-                  <Unlock className="h-4 w-4 text-[#065F46]" aria-hidden="true" />
-                  Test Withdrawal ($1K)
-                </button>
-                <button
-                  type="button"
-                  onClick={resetOracleCircuitBreaker}
-                  className="pressable inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#111111] px-4 text-sm font-medium text-white hover:bg-[#262624] cursor-pointer"
+                  <button
+                    type="button"
+                    onClick={() => triggerOmnibusSweep()}
+                    className="pressable inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[#DCDCD6] bg-white px-4 text-sm font-medium text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
+                  >
+                    <Ban className="h-4 w-4 text-[#92400E]" aria-hidden="true" />
+                    Try a Sweep
+                  </button>
+                </HoverHint>
+                <HoverHint
+                  title="Verify Customer Exits Stay Open"
+                  hint="Withdraws $1,000 from a funded sub-account during an active anomaly to prove customer redemptions are never frozen."
+                  position="bottom"
+                  align="right"
                 >
-                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                  Restore Normal Feeds
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleTestWithdrawal}
+                    disabled={!primaryFundedAccount}
+                    className="pressable inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[#DCDCD6] bg-white px-4 text-sm font-medium text-[#111111] hover:bg-[#F5F4F0] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                  >
+                    <Unlock className="h-4 w-4 text-[#065F46]" aria-hidden="true" />
+                    Test Withdrawal ($1K)
+                  </button>
+                </HoverHint>
+                <HoverHint
+                  title="Restore Normal Feeds"
+                  hint="Brings Reflector back into consensus with secondary feeds and re-enables automated yield sweeps."
+                  position="bottom"
+                  align="right"
+                >
+                  <button
+                    type="button"
+                    onClick={resetOracleCircuitBreaker}
+                    className="pressable inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#111111] px-4 text-sm font-medium text-white hover:bg-[#262624] cursor-pointer"
+                  >
+                    <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                    Restore Normal Feeds
+                  </button>
+                </HoverHint>
               </>
             )}
           </div>
@@ -322,6 +408,18 @@ export function OracleDefenseView() {
                   <th className="pb-2.5 pr-4 font-medium">Oracle Feed</th>
                   <th className="pb-2.5 px-3 text-right font-medium">Quote</th>
                   <th className="pb-2.5 px-3 text-right font-medium">Spread</th>
+                  <th className="pb-2.5 px-3 font-medium">
+                    <HoverHint
+                      title="Consensus Weight"
+                      hint="Each independent oracle's share in the weighted median price check—no single feed can force a sweep alone."
+                      position="bottom"
+                      align="center"
+                    >
+                      <span className="cursor-help border-b border-dotted border-[#CFCFC8]">
+                        Weight
+                      </span>
+                    </HoverHint>
+                  </th>
                   <th className="pb-2.5 px-3 text-right font-medium">Updated</th>
                   <th className="pb-2.5 pl-3 text-right font-medium">Status</th>
                 </tr>
@@ -361,6 +459,19 @@ export function OracleDefenseView() {
                       >
                         {feed.priceUsd >= feed.referenceUsd ? '+' : '-'}
                         {formatNumber(feed.deviationBps)} bps
+                      </td>
+                      <td className="py-3.5 px-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="h-1.5 w-14 overflow-hidden rounded-full bg-[#F0EFEA]">
+                            <div
+                              className="h-full rounded-full bg-[#111111]"
+                              style={{ width: `${feed.weightPct}%` }}
+                            />
+                          </div>
+                          <span className="font-mono text-xs text-[#5C5C58] tabular-nums">
+                            {feed.weightPct}%
+                          </span>
+                        </div>
                       </td>
                       <td className="py-3.5 px-3 text-right font-mono text-xs text-[#8A8A84] tabular-nums">
                         {feed.stalenessSec}s ago
@@ -437,12 +548,19 @@ export function OracleDefenseView() {
               )}
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="oracle-spread-cap"
-                    className="text-sm font-semibold text-[#111111]"
+                  <HoverHint
+                    title="Multi-Oracle Spread Cap"
+                    hint="Maximum allowed price gap (in basis points) between independent SEP-40 feeds before new yield sweeps automatically halt."
+                    position="top"
+                    align="left"
                   >
-                    2. Multi-Oracle Spread Cap
-                  </label>
+                    <label
+                      htmlFor="oracle-spread-cap"
+                      className="cursor-help border-b border-dotted border-[#CFCFC8] text-sm font-semibold text-[#111111]"
+                    >
+                      2. Multi-Oracle Spread Cap
+                    </label>
+                  </HoverHint>
                   <span
                     className={`font-mono text-xs font-medium tabular-nums ${
                       spreadRulePassing ? 'text-[#065F46]' : 'text-[#B91C1C]'
@@ -530,6 +648,58 @@ export function OracleDefenseView() {
           </div>
         </section>
       </div>
+
+      {/* Shield Activity Log Card */}
+      <section className="rounded-xl border border-[#E6E5DF] bg-white p-6 sm:p-7">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 pb-4 border-b border-[#F0EFEA]">
+          <div className="flex items-center gap-2">
+            <Activity className="h-4 w-4 text-[#5C5C58]" aria-hidden="true" />
+            <div>
+              <h2 className="text-base font-semibold text-[#111111]">Shield Activity Log</h2>
+              <p className="mt-0.5 text-xs text-[#8A8A84]">
+                Latest SEP-40 circuit breaker checks, blocked sweeps, and feed consensus restorations
+              </p>
+            </div>
+          </div>
+          <span className="font-mono text-xs text-[#8A8A84] tabular-nums">
+            {shieldEvents.length} {shieldEvents.length === 1 ? 'event' : 'events'}
+          </span>
+        </div>
+
+        {shieldEvents.length === 0 ? (
+          <div className="py-10 text-center text-sm text-[#8A8A84]">
+            No shield events yet — click <span className="font-medium text-[#111111]">Simulate Oracle Attack</span> above to test.
+          </div>
+        ) : (
+          <div className="divide-y divide-[#F0EFEA]">
+            {shieldEvents.map((evt) => {
+              const badge = getEventBadge(evt);
+              return (
+                <div
+                  key={evt.id}
+                  className="flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4 first:pt-4 last:pb-1"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium text-[#111111]">{evt.title}</div>
+                    <p className="mt-0.5 text-xs text-[#5C5C58]">{evt.subtitle}</p>
+                  </div>
+
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className="font-mono text-xs text-[#8A8A84] tabular-nums">
+                      {formatRelativeTime(evt.timestamp)}
+                    </span>
+                    <span
+                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${badge.className}`}
+                    >
+                      {badge.label}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

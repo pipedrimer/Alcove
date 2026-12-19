@@ -2,20 +2,52 @@ import React, { useEffect, useState } from 'react';
 import type { NavViewId, WalletProvider } from '../types/treasury';
 import { useTreasury } from '../store/treasuryStore';
 import { formatAddress, formatCompactUsd, formatNumber } from '../lib/format';
-import { Badge, Button, Modal, ToastStack } from './ui/Primitives';
+import { Badge, Button, HoverHint, Modal, ToastStack } from './ui/Primitives';
 
 interface NavItemConfig {
   id: NavViewId;
   label: string;
+  hintTitle: string;
+  hint: string;
 }
 
 const NAV_ITEMS: NavItemConfig[] = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'factory', label: 'Accounts' },
-  { id: 'cctp', label: 'Bridge' },
-  { id: 'yield', label: 'Yield' },
-  { id: 'oracle', label: 'Safety' },
-  { id: 'inspector', label: 'Proofs' },
+  {
+    id: 'overview',
+    label: 'Overview',
+    hintTitle: 'Treasury Overview',
+    hint: 'Live omnibus balance, yield growth, money flow map, and recent settlement activity.',
+  },
+  {
+    id: 'factory',
+    label: 'Accounts',
+    hintTitle: 'Virtual Accounts (W...)',
+    hint: 'Create unlimited free CAP-0084 customer deposit addresses backed by one shared vault.',
+  },
+  {
+    id: 'cctp',
+    label: 'Bridge',
+    hintTitle: 'Cross-Chain Bridge',
+    hint: 'Bring USDC from Base, Ethereum, or Arbitrum straight to Stellar with 0 XLM or trustlines.',
+  },
+  {
+    id: 'yield',
+    label: 'Yield',
+    hintTitle: 'Yield & RWA Sleeves',
+    hint: 'Inspect Blend v2.1 and tokenized T-Bill allocations, share index, and sweep thresholds.',
+  },
+  {
+    id: 'oracle',
+    label: 'Safety',
+    hintTitle: 'SEP-40 Safety Shield',
+    hint: 'Test the multi-oracle circuit breaker that halts sweeps on price anomalies while withdrawals stay open.',
+  },
+  {
+    id: 'inspector',
+    label: 'Proofs',
+    hintTitle: 'Live Testnet Proofs',
+    hint: 'Verify live Stellar Protocol 30 contracts and inspect CAP-0084 W... byte structure & CRC16.',
+  },
 ];
 
 function MuxSweepMark() {
@@ -94,6 +126,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
     setActiveView,
     networkMode,
     setNetworkMode,
+    apiConnected,
+    testnetLedger,
     protocolConfig,
     wallet,
     connectWallet,
@@ -165,73 +199,100 @@ export function Layout({ children }: { children: React.ReactNode }) {
               const showTrippedDot = item.id === 'oracle' && oracle.circuitBreakerTripped;
 
               return (
-                <button
+                <HoverHint
                   key={item.id}
-                  type="button"
-                  onClick={() => handleSelectView(item.id)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`pressable relative inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13.5px] cursor-pointer ${
-                    isActive
-                      ? 'bg-[#F2F1EC] text-[#111111] font-semibold'
-                      : 'text-[#5C5C58] font-medium hover:text-[#111111] hover:bg-[#F7F6F3]'
-                  }`}
+                  position="bottom"
+                  align="center"
+                  title={item.hintTitle}
+                  hint={item.hint}
                 >
-                  <span>{item.label}</span>
-                  {showTrippedDot && (
-                    <span
-                      className="h-1.5 w-1.5 rounded-full bg-[#DC2626]"
-                      aria-label="Safety shield active"
-                    />
-                  )}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectView(item.id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`pressable relative inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13.5px] cursor-pointer ${
+                      isActive
+                        ? 'bg-[#F2F1EC] text-[#111111] font-semibold'
+                        : 'text-[#5C5C58] font-medium hover:text-[#111111] hover:bg-[#F7F6F3]'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {showTrippedDot && (
+                      <span
+                        className="h-1.5 w-1.5 rounded-full bg-[#DC2626]"
+                        aria-label="Safety shield active"
+                      />
+                    )}
+                  </button>
+                </HoverHint>
               );
             })}
           </nav>
 
           {/* Right: Environment Toggle + Wallet Pill + Mobile Menu */}
           <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() =>
-                setNetworkMode(networkMode === 'sandbox' ? 'testnet' : 'sandbox')
-              }
-              title={
+            <HoverHint
+              position="bottom"
+              align="right"
+              title={networkMode === 'testnet' ? 'Live Stellar Testnet' : 'Interactive Sandbox'}
+              hint={
                 networkMode === 'testnet'
-                  ? 'Connected to live Stellar Testnet (click to switch to Sandbox)'
-                  : 'Running interactive Sandbox (click to switch to Live Testnet)'
+                  ? 'Connected to live Stellar Testnet RPC (Protocol 30) with local fallback. Click to switch to Sandbox.'
+                  : 'Deterministic instant execution across all 6 treasury modules. Click to switch to Live Testnet.'
               }
-              aria-label={`Environment: ${networkMode === 'testnet' ? 'Testnet' : 'Sandbox'}. Click to switch.`}
-              className="pressable inline-flex items-center gap-1.5 h-8 rounded-lg border border-[#E6E5DF] bg-[#F7F6F3] px-2.5 text-xs font-medium text-[#111111] hover:border-[#CFCFC8] hover:bg-[#F2F1EC] cursor-pointer"
             >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  networkMode === 'testnet' ? 'bg-[#059669]' : 'bg-[#D97706]'
-                }`}
-                aria-hidden="true"
-              />
-              <span>{networkMode === 'testnet' ? 'Testnet' : 'Sandbox'}</span>
-            </button>
-
-            {wallet.connected && wallet.publicKey ? (
               <button
                 type="button"
-                onClick={() => setWalletModalOpen(true)}
-                aria-label="Manage connected Stellar wallet"
-                className="pressable inline-flex items-center gap-2 h-8 rounded-lg border border-[#DCDCD6] bg-white px-3 text-xs font-medium text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
+                onClick={() =>
+                  setNetworkMode(networkMode === 'sandbox' ? 'testnet' : 'sandbox')
+                }
+                aria-label={`Environment: ${networkMode === 'testnet' ? 'Testnet' : 'Sandbox'}. Click to switch.`}
+                className="pressable inline-flex items-center gap-1.5 h-8 rounded-lg border border-[#E6E5DF] bg-[#F7F6F3] px-2.5 text-xs font-medium text-[#111111] hover:border-[#CFCFC8] hover:bg-[#F2F1EC] cursor-pointer"
               >
-                <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" aria-hidden="true" />
-                <span className="font-mono text-[11.5px] tabular-nums">
-                  {formatAddress(wallet.publicKey, 4, 4)}
-                </span>
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    networkMode === 'testnet' ? 'bg-[#059669]' : 'bg-[#D97706]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>{networkMode === 'testnet' ? 'Testnet' : 'Sandbox'}</span>
               </button>
-            ) : (
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => setWalletModalOpen(true)}
+            </HoverHint>
+
+            {wallet.connected && wallet.publicKey ? (
+              <HoverHint
+                position="bottom"
+                align="right"
+                title="Connected Stellar Signer"
+                hint="Inspect balances, switch between Varial / MetaMask Stellar Snap / Demo signer, or disconnect."
               >
-                Connect Wallet
-              </Button>
+                <button
+                  type="button"
+                  onClick={() => setWalletModalOpen(true)}
+                  aria-label="Manage connected Stellar wallet"
+                  className="pressable inline-flex items-center gap-2 h-8 rounded-lg border border-[#DCDCD6] bg-white px-3 text-xs font-medium text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" aria-hidden="true" />
+                  <span className="font-mono text-[11.5px] tabular-nums">
+                    {formatAddress(wallet.publicKey, 4, 4)}
+                  </span>
+                </button>
+              </HoverHint>
+            ) : (
+              <HoverHint
+                position="bottom"
+                align="right"
+                title="Connect Stellar Wallet"
+                hint="Sign in with Varial Wallet, MetaMask Stellar Snap, or the pre-funded institutional demo signer."
+              >
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => setWalletModalOpen(true)}
+                >
+                  Connect Wallet
+                </Button>
+              </HoverHint>
             )}
 
             <button
@@ -322,6 +383,34 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <p className="m-0">
             MuxSweep · Built on Stellar Protocol 30 (CAP-0084) · Live Testnet Vault{' '}
             <span className="font-mono text-[#5C5C58]">{vaultShortId}</span>
+          </p>
+
+          <p
+            className={`m-0 inline-flex items-center gap-1.5 tabular-nums ${
+              apiConnected ? 'text-[#065F46]' : 'text-[#92400E]'
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                apiConnected ? 'bg-[#059669]' : 'bg-[#D97706]'
+              }`}
+              aria-hidden="true"
+            />
+            {apiConnected ? (
+              <span>
+                API live :4001
+                {testnetLedger !== null
+                  ? ` · Testnet ledger #${testnetLedger.toLocaleString('en-US')}`
+                  : ''}
+              </span>
+            ) : (
+              <span>
+                Local sandbox fallback
+                {testnetLedger !== null
+                  ? ` · Testnet ledger #${testnetLedger.toLocaleString('en-US')}`
+                  : ''}
+              </span>
+            )}
           </p>
         </div>
       </footer>

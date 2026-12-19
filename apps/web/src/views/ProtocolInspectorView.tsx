@@ -1,15 +1,52 @@
 import { useMemo, useState } from 'react';
-import { Check, ChevronDown, Copy, ExternalLink } from 'lucide-react';
+import { Check, ChevronDown, Copy, ExternalLink, Search } from 'lucide-react';
 import { useTreasury } from '../store/treasuryStore';
 import {
   encodeMuxedContractAddress,
   inspectMuxedContractAddress,
   MAX_U64,
 } from '../lib/muxedAddress';
-import { CopyChip } from '../components/ui/Primitives';
+import { CopyChip, HoverHint } from '../components/ui/Primitives';
 import { formatAddress, formatNumber } from '../lib/format';
 
 type CodeTabId = 'rust' | 'typescript' | 'cli';
+
+type EcosystemCategory =
+  | 'MuxSweep'
+  | 'Circle CCTP'
+  | 'Assets'
+  | 'DeFi'
+  | 'Oracles'
+  | 'Base Sepolia';
+
+interface EcosystemContractEntry {
+  name: string;
+  role: string;
+  category: EcosystemCategory;
+  address: string;
+  explorer: 'stellar' | 'basescan';
+}
+
+const ECOSYSTEM_CATEGORIES: Array<'All' | EcosystemCategory> = [
+  'All',
+  'MuxSweep',
+  'Circle CCTP',
+  'Assets',
+  'DeFi',
+  'Oracles',
+  'Base Sepolia',
+];
+
+const CATEGORY_PILL_STYLES: Record<EcosystemCategory, string> = {
+  MuxSweep: 'bg-[#F5F4F0] text-[#111111] border border-[#DCDCD6]',
+  'Circle CCTP': 'bg-[#EFF6FF] text-[#1D4ED8]',
+  Assets: 'bg-[#ECFDF5] text-[#065F46]',
+  DeFi: 'bg-[#ECFDF5] text-[#065F46]',
+  Oracles: 'bg-[#FFFBEB] text-[#92400E]',
+  'Base Sepolia': 'bg-[#EFF6FF] text-[#1D4ED8]',
+};
+
+const BASESCAN_SEPOLIA_BASE = 'https://sepolia.basescan.org';
 
 const LIVE_DEFAULT_W_ADDRESS =
   'WDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIAAAAAAAAAAD5HWZO';
@@ -71,7 +108,12 @@ const EXECUTION_PROOFS = [
   },
 ] as const;
 
-const PRESET_MUX_IDS = ['42', '1001', '999999'] as const;
+const PRESET_MUX_IDS: ReadonlyArray<{ label: string; value: string }> = [
+  { label: '#42', value: '42' },
+  { label: '#1001', value: '1001' },
+  { label: '#999999', value: '999999' },
+  { label: 'u64 max', value: MAX_U64.toString() },
+];
 
 export function ProtocolInspectorView() {
   const { protocolConfig, testnetLedger } = useTreasury();
@@ -81,6 +123,119 @@ export function ProtocolInspectorView() {
   const [deriveError, setDeriveError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<CodeTabId>('rust');
   const [copiedTab, setCopiedTab] = useState<CodeTabId | null>(null);
+  const [directoryQuery, setDirectoryQuery] = useState<string>('');
+  const [directoryCategory, setDirectoryCategory] = useState<'All' | EcosystemCategory>('All');
+
+  const ecosystemDirectory = useMemo<EcosystemContractEntry[]>(
+    () => [
+      {
+        name: 'OmnibusVault',
+        role: 'CAP-0084 virtual W... sub-accounts & O(1) share accounting',
+        category: 'MuxSweep',
+        address: protocolConfig.omnibusVaultId,
+        explorer: 'stellar',
+      },
+      {
+        name: 'OracleGuard',
+        role: 'Dual-oracle SEP-40 circuit breaker & freshness verification',
+        category: 'MuxSweep',
+        address: protocolConfig.oracleGuardId,
+        explorer: 'stellar',
+      },
+      {
+        name: 'YieldAdapter',
+        role: 'Automated sweep router for Blend v2.1 & yield reserves',
+        category: 'MuxSweep',
+        address: protocolConfig.yieldAdapterId,
+        explorer: 'stellar',
+      },
+      {
+        name: 'TokenMessengerMinter',
+        role: 'Circle CCTP Domain 27 burn/mint messenger on Stellar Testnet',
+        category: 'Circle CCTP',
+        address: protocolConfig.cctpTokenMessengerMinterId,
+        explorer: 'stellar',
+      },
+      {
+        name: 'MessageTransmitter',
+        role: 'Circle Iris attestation verifier for cross-chain settlement',
+        category: 'Circle CCTP',
+        address: protocolConfig.cctpMessageTransmitterId,
+        explorer: 'stellar',
+      },
+      {
+        name: 'CctpForwarder',
+        role: 'CCTP hook forwarder routing inbound USDC to W... sub-accounts',
+        category: 'Circle CCTP',
+        address: protocolConfig.cctpForwarderId,
+        explorer: 'stellar',
+      },
+      {
+        name: 'USDC SAC',
+        role: 'Stellar Asset Contract for Circle Testnet USDC',
+        category: 'Assets',
+        address: protocolConfig.usdcAssetId,
+        explorer: 'stellar',
+      },
+      {
+        name: 'XLM SAC',
+        role: 'Stellar Asset Contract for native XLM',
+        category: 'Assets',
+        address: protocolConfig.xlmAssetId,
+        explorer: 'stellar',
+      },
+      {
+        name: 'Blend TestnetV2 Pool',
+        role: 'Institutional lending & backstop liquidity pool',
+        category: 'DeFi',
+        address: protocolConfig.blendTestnetPoolId,
+        explorer: 'stellar',
+      },
+      {
+        name: 'Reflector External Oracle',
+        role: 'SEP-40 external CEX/FX consensus price feed',
+        category: 'Oracles',
+        address: protocolConfig.reflectorExternalOracleId,
+        explorer: 'stellar',
+      },
+      {
+        name: 'Reflector Stellar DEX Oracle',
+        role: 'SEP-40 on-chain Stellar DEX reference price feed',
+        category: 'Oracles',
+        address: protocolConfig.reflectorDexOracleId,
+        explorer: 'stellar',
+      },
+      {
+        name: 'Base Sepolia TokenMessengerV2',
+        role: 'CCTP v2 source burn contract on Base Sepolia (Domain 6)',
+        category: 'Base Sepolia',
+        address: protocolConfig.baseSepoliaTokenMessengerV2,
+        explorer: 'basescan',
+      },
+      {
+        name: 'Base Sepolia USDC',
+        role: 'ERC-20 Testnet USDC source token on Base Sepolia',
+        category: 'Base Sepolia',
+        address: protocolConfig.baseSepoliaUsdc,
+        explorer: 'basescan',
+      },
+    ],
+    [protocolConfig]
+  );
+
+  const filteredDirectory = useMemo(() => {
+    const q = directoryQuery.trim().toLowerCase();
+    return ecosystemDirectory.filter((item) => {
+      if (directoryCategory !== 'All' && item.category !== directoryCategory) return false;
+      if (!q) return true;
+      return (
+        item.name.toLowerCase().includes(q) ||
+        item.role.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q) ||
+        item.address.toLowerCase().includes(q)
+      );
+    });
+  }, [directoryCategory, directoryQuery, ecosystemDirectory]);
 
   const breakdown = useMemo(() => inspectMuxedContractAddress(wInput), [wInput]);
 
@@ -311,7 +466,121 @@ stellar contract invoke \\
         </div>
       </section>
 
-      {/* Card 2: Interactive W... Address Inspector */}
+      {/* Card 2: Ecosystem Contracts Directory */}
+      <section className="rounded-xl border border-[#E6E5DF] bg-white p-6 sm:p-7 space-y-5">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between pb-4 border-b border-[#F0EFEA]">
+          <div>
+            <h2 className="text-base font-semibold text-[#111111]">
+              Ecosystem Contracts Directory
+            </h2>
+            <p className="mt-0.5 text-xs text-[#8A8A84]">
+              All {ecosystemDirectory.length} live verified Stellar Testnet &amp; Base Sepolia
+              addresses powering MuxSweep
+            </p>
+          </div>
+
+          <div className="relative w-full sm:w-64">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#8A8A84]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={directoryQuery}
+              onChange={(e) => setDirectoryQuery(e.target.value)}
+              placeholder="Search contracts or addresses…"
+              aria-label="Search ecosystem contracts"
+              className="h-9 w-full rounded-lg border border-[#DCDCD6] bg-[#F7F6F3] pl-8 pr-3 text-xs text-[#111111] placeholder:text-[#8A8A84] focus:border-[#111111] focus:bg-white focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {/* Category Filter Pills */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {ECOSYSTEM_CATEGORIES.map((category) => {
+            const active = directoryCategory === category;
+            return (
+              <button
+                key={category}
+                type="button"
+                onClick={() => setDirectoryCategory(category)}
+                className={`pressable rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#111111] text-white'
+                    : 'border border-[#E6E5DF] bg-[#F7F6F3] text-[#5C5C58] hover:bg-[#EFECE6] hover:text-[#111111]'
+                }`}
+              >
+                {category}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Directory Table */}
+        {filteredDirectory.length === 0 ? (
+          <div className="py-10 text-center text-sm text-[#8A8A84]">
+            No contracts match &ldquo;{directoryQuery}&rdquo;.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-[#F0EFEA] text-xs font-medium text-[#8A8A84]">
+                  <th className="py-2.5 pr-4 font-medium">Contract</th>
+                  <th className="py-2.5 px-3 font-medium">Category</th>
+                  <th className="py-2.5 px-3 font-medium">Address</th>
+                  <th className="py-2.5 pl-3 text-right font-medium">Explorer</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#F0EFEA]">
+                {filteredDirectory.map((entry) => {
+                  const explorerHref =
+                    entry.explorer === 'basescan'
+                      ? `${BASESCAN_SEPOLIA_BASE}/address/${entry.address}`
+                      : `${protocolConfig.stellarExpertBase}/contract/${entry.address}`;
+                  const explorerLabel =
+                    entry.explorer === 'basescan' ? 'BaseScan' : 'Stellar Expert';
+
+                  return (
+                    <tr key={`${entry.category}-${entry.name}`}>
+                      <td className="py-3.5 pr-4">
+                        <div className="font-medium text-[#111111]">{entry.name}</div>
+                        <div className="mt-0.5 text-xs text-[#8A8A84]">{entry.role}</div>
+                      </td>
+                      <td className="py-3.5 px-3 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${CATEGORY_PILL_STYLES[entry.category]}`}
+                        >
+                          {entry.category}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-3 whitespace-nowrap">
+                        <CopyChip
+                          value={entry.address}
+                          display={formatAddress(entry.address, 8, 6)}
+                        />
+                      </td>
+                      <td className="py-3.5 pl-3 text-right whitespace-nowrap">
+                        <a
+                          href={explorerHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[#1D4ED8] hover:underline"
+                        >
+                          {explorerLabel}
+                          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        </a>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Card 3: Interactive W... Address Inspector */}
       <section className="rounded-xl border border-[#E6E5DF] bg-white p-6 sm:p-7 space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -370,19 +639,37 @@ stellar contract invoke \\
               value={customMuxId}
               onChange={(e) => deriveFromId(e.target.value)}
               placeholder="e.g. 1001"
-              className="w-32 rounded-lg border border-[#DCDCD6] bg-white px-2.5 py-1.5 font-mono text-xs text-[#111111] focus:border-[#111111] focus:outline-none"
+              className="w-48 rounded-lg border border-[#DCDCD6] bg-white px-2.5 py-1.5 font-mono text-xs text-[#111111] focus:border-[#111111] focus:outline-none"
             />
             <div className="flex flex-wrap items-center gap-1.5">
-              {PRESET_MUX_IDS.map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => deriveFromId(preset)}
-                  className="pressable rounded-md border border-[#DCDCD6] bg-white px-2.5 py-1 font-mono text-xs text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
-                >
-                  #{preset}
-                </button>
-              ))}
+              {PRESET_MUX_IDS.map((preset) => {
+                const button = (
+                  <button
+                    key={preset.value}
+                    type="button"
+                    onClick={() => deriveFromId(preset.value)}
+                    className="pressable rounded-md border border-[#DCDCD6] bg-white px-2.5 py-1 font-mono text-xs text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
+                  >
+                    {preset.label}
+                  </button>
+                );
+
+                if (preset.label === 'u64 max') {
+                  return (
+                    <HoverHint
+                      key={preset.value}
+                      title="Maximum 64-Bit Account ID"
+                      hint="Tests the largest unsigned 64-bit mux ID (18,446,744,073,709,551,615) using exact BigInt math with zero precision loss."
+                      position="top"
+                      align="right"
+                    >
+                      {button}
+                    </HoverHint>
+                  );
+                }
+
+                return button;
+              })}
             </div>
             {deriveError && (
               <span className="text-xs font-medium text-[#B91C1C]">{deriveError}</span>
@@ -392,66 +679,106 @@ stellar contract invoke \\
 
         {/* 4 Crisp Muted-Pastel Byte Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] p-4">
-            <div className="text-[11px] font-medium text-[#1D4ED8]">Byte 0 · Version 0xB0</div>
-            <div className="mt-2 font-mono text-lg font-semibold text-[#111111]">
-              {breakdown.versionByteHex}
+          <HoverHint
+            title="Version Byte (0xB0)"
+            hint="Identifies this 69-character StrKey as a CAP-0084 muxed contract address starting with 'W' instead of a standard 'C' contract."
+            position="top"
+            align="left"
+            className="w-full h-full"
+          >
+            <div className="h-full w-full rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] p-4">
+              <div className="text-[11px] font-medium text-[#1D4ED8]">Byte 0 · Version 0xB0</div>
+              <div className="mt-2 font-mono text-lg font-semibold text-[#111111]">
+                {breakdown.versionByteHex}
+              </div>
+              <div className="mt-1 text-xs text-[#5C5C58]">
+                Prefix{' '}
+                <code className="font-mono font-semibold">&apos;{breakdown.versionChar}&apos;</code>{' '}
+                (CAP-0084)
+              </div>
             </div>
-            <div className="mt-1 text-xs text-[#5C5C58]">
-              Prefix <code className="font-mono font-semibold">&apos;{breakdown.versionChar}&apos;</code>{' '}
-              (CAP-0084)
-            </div>
-          </div>
+          </HoverHint>
 
-          <div className="rounded-xl border border-[#E6E5DF] bg-[#F5F4F0] p-4">
-            <div className="text-[11px] font-medium text-[#5C5C58]">
-              Bytes 1–32 · 32-Byte Vault Hash
+          <HoverHint
+            title="Omnibus Vault Contract Hash"
+            hint="The 32-byte Soroban contract address of the shared OmnibusVault where all incoming W... funds settle."
+            position="top"
+            align="center"
+            className="w-full h-full"
+          >
+            <div className="h-full w-full rounded-xl border border-[#E6E5DF] bg-[#F5F4F0] p-4">
+              <div className="text-[11px] font-medium text-[#5C5C58]">
+                Bytes 1–32 · 32-Byte Vault Hash
+              </div>
+              <div className="mt-2 font-mono text-sm font-semibold text-[#111111] truncate">
+                {breakdown.valid ? formatAddress(breakdown.contractId, 7, 6) : '—'}
+              </div>
+              <div className="mt-1.5 font-mono text-[11px] text-[#8A8A84] truncate">
+                {breakdown.contractHashHex ? `0x${breakdown.contractHashHex.slice(0, 16)}…` : '—'}
+              </div>
             </div>
-            <div className="mt-2 font-mono text-sm font-semibold text-[#111111] truncate">
-              {breakdown.valid ? formatAddress(breakdown.contractId, 7, 6) : '—'}
-            </div>
-            <div className="mt-1.5 font-mono text-[11px] text-[#8A8A84] truncate">
-              {breakdown.contractHashHex ? `0x${breakdown.contractHashHex.slice(0, 16)}…` : '—'}
-            </div>
-          </div>
+          </HoverHint>
 
-          <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-4">
-            <div className="text-[11px] font-medium text-[#92400E]">
-              Bytes 33–40 · 8-Byte Sub-Account ID
+          <HoverHint
+            title="Sub-Account Mux ID (u64)"
+            hint="An 8-byte big-endian unsigned integer that tags which virtual customer sub-account receives the deposit—no new contract needed."
+            position="top"
+            align="center"
+            className="w-full h-full"
+          >
+            <div className="h-full w-full rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-4">
+              <div className="text-[11px] font-medium text-[#92400E]">
+                Bytes 33–40 · 8-Byte Sub-Account ID
+              </div>
+              <div
+                title={breakdown.valid ? `#${breakdown.muxIdDecimal}` : undefined}
+                className={`mt-2 font-mono font-semibold text-[#111111] tabular-nums break-all ${
+                  breakdown.valid && breakdown.muxIdDecimal.length > 10
+                    ? 'text-xs leading-5'
+                    : 'text-lg'
+                }`}
+              >
+                #{breakdown.valid ? breakdown.muxIdDecimal : '—'}
+              </div>
+              <div className="mt-1 font-mono text-[11px] text-[#5C5C58] truncate">
+                {breakdown.valid ? breakdown.muxIdHex : '—'}
+              </div>
             </div>
-            <div className="mt-2 font-mono text-lg font-semibold text-[#111111] truncate tabular-nums">
-              #{breakdown.valid ? breakdown.muxIdDecimal : '—'}
-            </div>
-            <div className="mt-1 font-mono text-[11px] text-[#5C5C58] truncate">
-              {breakdown.valid ? breakdown.muxIdHex : '—'}
-            </div>
-          </div>
+          </HoverHint>
 
-          <div
-            className={`rounded-xl border p-4 ${
-              breakdown.crc16Valid
-                ? 'border-[#A7F3D0] bg-[#ECFDF5]'
-                : 'border-[#FECACA] bg-[#FEF2F2]'
-            }`}
+          <HoverHint
+            title="CRC16-XModem Checksum"
+            hint="A 2-byte error-detection code that catches address typos immediately before any funds are sent on Stellar."
+            position="top"
+            align="right"
+            className="w-full h-full"
           >
             <div
-              className={`text-[11px] font-medium ${
-                breakdown.crc16Valid ? 'text-[#065F46]' : 'text-[#B91C1C]'
+              className={`h-full w-full rounded-xl border p-4 ${
+                breakdown.crc16Valid
+                  ? 'border-[#A7F3D0] bg-[#ECFDF5]'
+                  : 'border-[#FECACA] bg-[#FEF2F2]'
               }`}
             >
-              Bytes 41–42 · CRC16 Checksum
+              <div
+                className={`text-[11px] font-medium ${
+                  breakdown.crc16Valid ? 'text-[#065F46]' : 'text-[#B91C1C]'
+                }`}
+              >
+                Bytes 41–42 · CRC16 Checksum
+              </div>
+              <div className="mt-2 font-mono text-lg font-semibold text-[#111111]">
+                {breakdown.crc16Hex}
+              </div>
+              <div
+                className={`mt-1 text-xs ${
+                  breakdown.crc16Valid ? 'text-[#065F46]' : 'text-[#B91C1C]'
+                }`}
+              >
+                {breakdown.crc16Valid ? 'XModem verified' : 'Checksum invalid'}
+              </div>
             </div>
-            <div className="mt-2 font-mono text-lg font-semibold text-[#111111]">
-              {breakdown.crc16Hex}
-            </div>
-            <div
-              className={`mt-1 text-xs ${
-                breakdown.crc16Valid ? 'text-[#065F46]' : 'text-[#B91C1C]'
-              }`}
-            >
-              {breakdown.crc16Valid ? 'XModem verified' : 'Checksum invalid'}
-            </div>
-          </div>
+          </HoverHint>
         </div>
       </section>
 

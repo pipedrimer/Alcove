@@ -223,21 +223,40 @@ export function CopyChip({
     }
   };
 
+  const isTruncated = Boolean(display && display !== value);
+
   return (
-    <button
-      type="button"
-      onClick={handleCopy}
-      title={`Copy ${value}`}
-      aria-label={copied ? `Copied ${display ?? value}` : `Copy ${display ?? value}`}
-      className={`pressable group inline-flex items-center gap-1.5 rounded-md border border-[#E6E5DF] bg-[#F3F2EE] px-2 py-1 font-mono text-[11.5px] text-[#111111] hover:border-[#CFCFC8] hover:bg-[#ECEBE5] cursor-pointer ${className}`}
-    >
-      <span className="truncate">{display ?? value}</span>
-      {copied ? (
-        <CheckGlyph className="h-3 w-3 shrink-0 text-[#065F46]" />
-      ) : (
-        <CopyGlyph className="h-3 w-3 shrink-0 text-[#8A8A84] group-hover:text-[#111111]" />
+    <span className="group/copy relative inline-flex max-w-full items-center">
+      <button
+        type="button"
+        onClick={handleCopy}
+        title={value}
+        aria-label={copied ? `Copied ${value}` : `Copy ${value}`}
+        className={`pressable group inline-flex max-w-full items-center gap-1.5 rounded-md border border-[#E6E5DF] bg-[#F3F2EE] px-2 py-1 font-mono text-[11.5px] text-[#111111] hover:border-[#CFCFC8] hover:bg-[#ECEBE5] cursor-pointer ${className}`}
+      >
+        <span className="truncate">{display ?? value}</span>
+        {copied ? (
+          <CheckGlyph className="h-3 w-3 shrink-0 text-[#065F46]" />
+        ) : (
+          <CopyGlyph className="h-3 w-3 shrink-0 text-[#8A8A84] group-hover:text-[#111111]" />
+        )}
+      </button>
+      {isTruncated && (
+        <span
+          role="tooltip"
+          className="pointer-events-none invisible absolute bottom-full left-1/2 z-[95] mb-2 w-max max-w-[340px] -translate-x-1/2 rounded-lg border border-[#262624] bg-[#111111] px-3 py-2 text-left font-mono text-[11px] leading-snug text-[#F7F6F3] opacity-0 shadow-[0_12px_32px_-8px_rgba(17,17,17,0.45)] transition-opacity duration-75 group-hover/copy:visible group-hover/copy:opacity-100 group-focus-within/copy:visible group-focus-within/copy:opacity-100"
+        >
+          <span className="block break-all text-white">{value}</span>
+          <span className="mt-1 block font-sans text-[10.5px] text-[#A3A39D]">
+            {copied ? 'Copied to clipboard' : 'Click to copy full address'}
+          </span>
+          <span
+            aria-hidden="true"
+            className="absolute -bottom-1 left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 border-r border-b border-[#262624] bg-[#111111]"
+          />
+        </span>
       )}
-    </button>
+    </span>
   );
 }
 
@@ -521,5 +540,68 @@ export function ToastStack({
         );
       })}
     </div>
+  );
+}
+
+/* ── HoverHint (Accessible hover + focus tooltip popover) ────────────────── */
+
+export function HoverHint({
+  hint,
+  title,
+  position = 'top',
+  align = 'center',
+  children,
+  className = '',
+}: {
+  hint: string;
+  title?: string;
+  position?: 'top' | 'bottom';
+  align?: 'left' | 'center' | 'right';
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const posClasses =
+    position === 'bottom'
+      ? 'top-full mt-2'
+      : 'bottom-full mb-2';
+
+  const alignClasses =
+    align === 'left'
+      ? 'left-0'
+      : align === 'right'
+        ? 'right-0'
+        : 'left-1/2 -translate-x-1/2';
+
+  const arrowPos =
+    position === 'bottom'
+      ? '-top-1 border-t border-l'
+      : '-bottom-1 border-b border-r';
+
+  const arrowAlign =
+    align === 'left'
+      ? 'left-4'
+      : align === 'right'
+        ? 'right-4'
+        : 'left-1/2 -translate-x-1/2';
+
+  return (
+    <span className={`group/hint relative inline-flex items-center ${className}`}>
+      {children}
+      <span
+        role="tooltip"
+        className={`pointer-events-none invisible absolute z-[90] w-64 rounded-lg border border-[#262624] bg-[#111111] px-3 py-2 text-left text-[11.5px] leading-relaxed font-normal text-[#F7F6F3] opacity-0 shadow-[0_12px_32px_-8px_rgba(17,17,17,0.45)] transition-opacity duration-75 group-hover/hint:visible group-hover/hint:opacity-100 group-focus-within/hint:visible group-focus-within/hint:opacity-100 ${posClasses} ${alignClasses}`}
+      >
+        {title && (
+          <span className="mb-0.5 block text-[11px] font-semibold tracking-tight text-white">
+            {title}
+          </span>
+        )}
+        <span className="block text-[#D6D5CE]">{hint}</span>
+        <span
+          aria-hidden="true"
+          className={`absolute h-2 w-2 rotate-45 border-[#262624] bg-[#111111] ${arrowPos} ${arrowAlign}`}
+        />
+      </span>
+    </span>
   );
 }

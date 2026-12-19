@@ -1,5 +1,8 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Check,
   Copy,
   Plus,
@@ -11,13 +14,18 @@ import {
 import { useTreasury } from '../store/treasuryStore';
 import type { AssetSymbol } from '../types/treasury';
 import { formatAddress, formatRelativeTime, formatUsd } from '../lib/format';
-import { DeterministicQrSvg } from '../components/ui/Primitives';
+import { CopyChip, DeterministicQrSvg, HoverHint } from '../components/ui/Primitives';
 
 const DEPOSIT_PRESETS = [1_000, 5_000, 25_000];
+
+type AssetFilter = 'ALL' | AssetSymbol;
+type SortField = 'balance' | 'yield' | 'newest' | 'name';
+type SortDirection = 'asc' | 'desc';
 
 export function VirtualAccountFactoryView() {
   const {
     accounts,
+    totalGasSavedUsd,
     spawnAccounts,
     depositToAccount,
     withdrawFromAccount,
@@ -30,8 +38,11 @@ export function VirtualAccountFactoryView() {
   const [labelInput, setLabelInput] = useState('');
   const [asset, setAsset] = useState<AssetSymbol>('USDC');
 
-  // Table search state
+  // Table search, filter & sort state
   const [query, setQuery] = useState('');
+  const [assetFilter, setAssetFilter] = useState<AssetFilter>('ALL');
+  const [sortField, setSortField] = useState<SortField>('balance');
+  const [sortDir, setSortDir] = useState<SortDirection>('desc');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Slide-over drawer state
@@ -61,16 +72,46 @@ export function VirtualAccountFactoryView() {
 
   const filteredAccounts = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return accounts;
-    return accounts.filter(
-      (acct) =>
+    const matched = accounts.filter((acct) => {
+      if (assetFilter !== 'ALL' && acct.asset !== assetFilter) return false;
+      if (!q) return true;
+      return (
         acct.label.toLowerCase().includes(q) ||
         acct.customerRef.toLowerCase().includes(q) ||
         acct.wAddress.toLowerCase().includes(q) ||
         acct.muxId.includes(q) ||
         acct.asset.toLowerCase().includes(q)
-    );
-  }, [accounts, query]);
+      );
+    });
+
+    const dir = sortDir === 'asc' ? 1 : -1;
+    return [...matched].sort((a, b) => {
+      if (sortField === 'balance') {
+        return (a.totalValueUsdc - b.totalValueUsdc) * dir;
+      }
+      if (sortField === 'yield') {
+        return (a.accruedYieldUsdc - b.accruedYieldUsdc) * dir;
+      }
+      if (sortField === 'newest') {
+        return (new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()) * dir;
+      }
+      return a.label.localeCompare(b.label) * dir;
+    });
+  }, [accounts, assetFilter, query, sortDir, sortField]);
+
+  const handleSortSelect = (nextField: SortField) => {
+    setSortField(nextField);
+    setSortDir(nextField === 'name' ? 'asc' : 'desc');
+  };
+
+  const toggleColumnSort = (field: 'balance' | 'yield') => {
+    if (sortField === field) {
+      setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setSortField(field);
+      setSortDir('desc');
+    }
+  };
 
   const accountEvents = useMemo(() => {
     if (!activeAccount) return [];
@@ -188,51 +229,110 @@ export function VirtualAccountFactoryView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => handleCreate(1)}
-            className="pressable inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#111111] px-4 text-sm font-medium text-white hover:bg-[#262624] cursor-pointer"
+          <HoverHint
+            position="top"
+            align="center"
+            title="Create 1 Virtual Account"
+            hint="Encodes a unique 64-bit mux ID into the Omnibus Vault W... StrKey and opens its deposit drawer immediately — $0 gas."
           >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            Create 1
-          </button>
+            <button
+              type="button"
+              onClick={() => handleCreate(1)}
+              className="pressable inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#111111] px-4 text-sm font-medium text-white hover:bg-[#262624] cursor-pointer"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Create 1
+            </button>
+          </HoverHint>
 
-          <button
-            type="button"
-            onClick={() => handleCreate(10)}
-            className="pressable inline-flex h-10 items-center justify-center rounded-lg border border-[#DCDCD6] bg-white px-3.5 text-sm font-medium text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
+          <HoverHint
+            position="top"
+            align="center"
+            title="Batch Provision 10 Accounts"
+            hint="Generates 10 unique CAP-0084 W... deposit addresses off-chain at $0 gas, saving ~$125 in contract deploys & Soroban rent."
           >
-            +10 Batch
-          </button>
+            <button
+              type="button"
+              onClick={() => handleCreate(10)}
+              className="pressable inline-flex h-10 items-center justify-center rounded-lg border border-[#DCDCD6] bg-white px-3.5 text-sm font-medium text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
+            >
+              +10 Batch
+            </button>
+          </HoverHint>
 
-          <button
-            type="button"
-            onClick={() => handleCreate(50)}
-            className="pressable inline-flex h-10 items-center justify-center rounded-lg border border-[#DCDCD6] bg-white px-3.5 text-sm font-medium text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
+          <HoverHint
+            position="top"
+            align="right"
+            title="Batch Provision 50 Accounts"
+            hint="Generates 50 unique customer or invoice W... addresses in one click at $0 gas, saving ~$625 vs. legacy contract-per-user vaults."
           >
-            +50 Batch
-          </button>
+            <button
+              type="button"
+              onClick={() => handleCreate(50)}
+              className="pressable inline-flex h-10 items-center justify-center rounded-lg border border-[#DCDCD6] bg-white px-3.5 text-sm font-medium text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
+            >
+              +50 Batch
+            </button>
+          </HoverHint>
 
           <span className="ml-1 text-xs font-medium text-[#8A8A84]">$0 gas</span>
         </div>
       </section>
 
+      {/* Infrastructure Cost Avoided Strip */}
+      <div
+        role="status"
+        className="rounded-lg border border-[#E6E5DF] bg-[#F5F4F0] px-4 py-2.5 text-xs tabular-nums text-[#5C5C58]"
+      >
+        <span className="font-medium text-[#111111]">{accounts.length} virtual accounts</span>
+        {' · '}
+        <span className="font-medium text-[#065F46]">{formatUsd(totalGasSavedUsd, 0)} saved</span>
+        {' vs. deploying individual contracts · 0 bytes extra Soroban rent'}
+      </div>
+
       {/* Clean Accounts Table Card */}
       <section className="overflow-hidden rounded-xl border border-[#E6E5DF] bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E6E5DF] px-5 py-4">
-          <div className="relative w-full sm:w-80">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8A8A84]"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              aria-label="Search virtual accounts"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search name, invoice ref, or W... address"
-              className="h-9 w-full rounded-lg border border-[#DCDCD6] bg-[#F7F6F3]/60 pl-9 pr-3 text-xs text-[#111111] placeholder:text-[#8A8A84] focus:border-[#111111] focus:bg-white focus:outline-none"
-            />
+          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+            <div className="relative w-full sm:w-72">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8A8A84]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                aria-label="Search virtual accounts"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search name, invoice ref, or W... address"
+                className="h-9 w-full rounded-lg border border-[#DCDCD6] bg-[#F7F6F3]/60 pl-9 pr-3 text-xs text-[#111111] placeholder:text-[#8A8A84] focus:border-[#111111] focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <select
+              aria-label="Filter by asset"
+              value={assetFilter}
+              onChange={(e) => setAssetFilter(e.target.value as AssetFilter)}
+              className="h-9 rounded-lg border border-[#DCDCD6] bg-white px-2.5 text-xs font-medium text-[#111111] focus:border-[#111111] focus:outline-none cursor-pointer"
+            >
+              <option value="ALL">All assets</option>
+              <option value="USDC">USDC</option>
+              <option value="USDT0">USDT0</option>
+              <option value="YLDS">YLDS</option>
+              <option value="MGUSD">MGUSD</option>
+            </select>
+
+            <select
+              aria-label="Sort accounts"
+              value={sortField}
+              onChange={(e) => handleSortSelect(e.target.value as SortField)}
+              className="h-9 rounded-lg border border-[#DCDCD6] bg-white px-2.5 text-xs font-medium text-[#111111] focus:border-[#111111] focus:outline-none cursor-pointer"
+            >
+              <option value="balance">Balance: High → Low</option>
+              <option value="yield">Yield Earned</option>
+              <option value="newest">Newest</option>
+              <option value="name">Name A–Z</option>
+            </select>
           </div>
 
           <span className="text-xs font-medium tabular-nums text-[#8A8A84]">
@@ -246,8 +346,64 @@ export function VirtualAccountFactoryView() {
               <tr className="border-b border-[#E6E5DF] bg-[#FAFAF8] text-[11px] font-semibold uppercase tracking-[0.06em] text-[#8A8A84]">
                 <th className="px-5 py-3">Account</th>
                 <th className="px-4 py-3">Deposit Address (W...)</th>
-                <th className="px-4 py-3 text-right">Balance</th>
-                <th className="px-4 py-3 text-right">Yield Earned</th>
+                <th
+                  className="px-4 py-3 text-right"
+                  aria-sort={
+                    sortField === 'balance'
+                      ? sortDir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleColumnSort('balance')}
+                    className={`inline-flex items-center justify-end gap-1 uppercase tracking-[0.06em] hover:text-[#111111] cursor-pointer ${
+                      sortField === 'balance' ? 'text-[#111111]' : 'text-[#8A8A84]'
+                    }`}
+                  >
+                    <span>Balance</span>
+                    {sortField === 'balance' ? (
+                      sortDir === 'desc' ? (
+                        <ArrowDown className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <ArrowUp className="h-3 w-3" aria-hidden="true" />
+                      )
+                    ) : (
+                      <ArrowUpDown className="h-3 w-3 opacity-60" aria-hidden="true" />
+                    )}
+                  </button>
+                </th>
+                <th
+                  className="px-4 py-3 text-right"
+                  aria-sort={
+                    sortField === 'yield'
+                      ? sortDir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleColumnSort('yield')}
+                    className={`inline-flex items-center justify-end gap-1 uppercase tracking-[0.06em] hover:text-[#111111] cursor-pointer ${
+                      sortField === 'yield' ? 'text-[#111111]' : 'text-[#8A8A84]'
+                    }`}
+                  >
+                    <span>Yield Earned</span>
+                    {sortField === 'yield' ? (
+                      sortDir === 'desc' ? (
+                        <ArrowDown className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <ArrowUp className="h-3 w-3" aria-hidden="true" />
+                      )
+                    ) : (
+                      <ArrowUpDown className="h-3 w-3 opacity-60" aria-hidden="true" />
+                    )}
+                  </button>
+                </th>
                 <th className="px-5 py-3 text-right">Actions</th>
               </tr>
             </thead>
@@ -260,7 +416,6 @@ export function VirtualAccountFactoryView() {
                 </tr>
               ) : (
                 filteredAccounts.map((acct) => {
-                  const isCopied = copiedId === acct.id;
                   return (
                     <tr
                       key={acct.id}
@@ -274,20 +429,11 @@ export function VirtualAccountFactoryView() {
                         </div>
                       </td>
 
-                      <td className="px-4 py-4">
-                        <button
-                          type="button"
-                          onClick={(e) => handleCopy(acct.id, acct.wAddress, e)}
-                          title={`Copy ${acct.wAddress}`}
-                          className="pressable inline-flex items-center gap-2 rounded-md border border-[#E6E5DF] bg-[#F5F4F0] px-2.5 py-1 font-mono text-xs text-[#111111] hover:border-[#C8C7BF] cursor-pointer"
-                        >
-                          <span>{formatAddress(acct.wAddress, 8, 6)}</span>
-                          {isCopied ? (
-                            <Check className="h-3.5 w-3.5 text-[#065F46]" aria-hidden="true" />
-                          ) : (
-                            <Copy className="h-3.5 w-3.5 text-[#8A8A84]" aria-hidden="true" />
-                          )}
-                        </button>
+                      <td className="px-4 py-4" onClick={(e) => e.stopPropagation()}>
+                        <CopyChip
+                          value={acct.wAddress}
+                          display={formatAddress(acct.wAddress, 8, 6)}
+                        />
                       </td>
 
                       <td className="px-4 py-4 text-right font-mono font-medium tabular-nums text-[#111111]">
