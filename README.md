@@ -18,7 +18,7 @@ MuxSweep collapses all three problems into one Protocol 30 Soroban vault.
 
 **Live on Stellar Testnet now.** [A full live loop on Testnet](#live-on-stellar-testnet-now): 3 Protocol 30 contracts deployed (`soroban-sdk 30.1.0`), a real CAP-0084 `W...` deposit routed to sub-account `#1001`, real O(1) yield harvested, an oracle circuit-breaker trip, and a real **permissionless withdrawal while the breaker was tripped** (`oracle_healthy_at_exit: false`)—all verifiable in one command with zero private keys.
 
-**[Open Live Demo (muxsweep.netlify.app)](https://muxsweep.netlify.app)** · **[Run 1-Command Demo](#run-it-yourself)** · **[Verify On-Chain (0 Keys)](#check-it-yourself-in-90-seconds)** · **[For the Judges](#for-the-judges)** · **[Live Testnet Proofs](#live-on-stellar-testnet-now)** · **[Honest Boundaries](#honest-boundaries-live-testnet-vs-interactive-sandbox)** · **[AGENTS.md](./AGENTS.md)**
+**[Open Live Demo (muxsweep.netlify.app)](https://muxsweep.netlify.app)** · **[Run 1-Command Demo](#run-it-yourself)** · **[Verify On-Chain (0 Keys)](#check-it-yourself-in-90-seconds)** · **[For the Judges](#for-the-judges)** · **[Live Testnet Proofs](#live-on-stellar-testnet-now)** · **[Honest Boundaries](#honest-boundaries-live-testnet-vs-interactive-sandbox)** · **[Path to Mainnet](#path-to-stellar-mainnet)** · **[AGENTS.md](./AGENTS.md)**
 
 ---
 
@@ -217,6 +217,23 @@ Following Full Orbit's transparency rule (*"If something is unfinished or mocked
 ### Pre-Mainnet Sandbox Mode (Optional Toggle for Instant Stress Testing)
 - **Live Testnet Asset Choice:** The deployed Testnet vault runs on Friendbot-funded Testnet XLM SAC (`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`) so anyone can execute live Testnet deposits/withdrawals with zero faucet friction. (On Testnet, Blend's `TestnetV2` pool uses Blend's mock USDC `CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU` rather than Circle's Testnet USDC `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`; on Mainnet both unify on Circle USDC SAC.)
 - **Cross-Chain CCTP Attestation & Multi-Dollar Sleeves:** The **Bridge** tab constructs real Circle CCTP Domain 6 → Domain 27 `hookData` payloads targeting `CctpForwarder` and simulates the 4-stage Iris attestation lifecycle in `apps/api` so judges without funded Base Sepolia EVM wallets can test the entire flow end-to-end. Switching to **Sandbox** mode also unlocks pre-seeded institutional multi-dollar sleeves (`USDC`, `YLDS`, `USDT0`, `MGUSD`) and one-click YieldBlox attack simulations against `apps/api` (HTTP `423` sweep blocks + immediate exits).
+
+---
+
+## Path to Stellar Mainnet
+
+Every underlying protocol dependency MuxSweep uses—**Protocol 30 (`CAP-0084 W...`)**, **Circle CCTP V2**, **Blend v2.1**, **SEP-40 Oracles (Reflector, Pyth, RedStone, Chainlink)**, **canonical Circle USDC SAC**, and **RWA/stablecoin sleeves (`YLDS`, `USDT0`, `MGUSD`)**—is already live on Stellar Mainnet.
+
+However, this repository is a **Testnet hackathon prototype**, not yet audited for real customer funds. Six concrete engineering and security changes are required before deploying to Stellar Mainnet:
+
+| Area | Current Testnet Implementation | Required Change for Stellar Mainnet |
+|---|---|---|
+| **1. Canonical Asset & Live Blend v2.1 Sleeve** | `OmnibusVault` uses Testnet XLM SAC and `YieldAdapter` pays yield from a funded Testnet reserve (Testnet Blend uses mock USDC, whereas Circle CCTP uses Circle Testnet USDC). | Point `OmnibusVault` and `YieldAdapter` to Mainnet canonical Circle USDC SAC, enable `YieldAdapter`'s live Blend v2.1 `submit()` `Supply`/`Withdraw` path, and harden edge cases (high pool utilization, withdrawal caps, rounding dust). |
+| **2. Zero-Keeper Dual-Oracle Reads (`OracleGuard`)** | Uses `demo_mode` refreshed every 30 min from live Reflector External USDC via `oracle-keeper.mts` because Testnet Reflector External (`Asset::Other("USDC")`) and Reflector DEX (`Asset::Stellar(...)`) don't share one `Asset` variant. | Split `DataKey::OracleAsset` in `contracts/oracle_guard` into `PrimaryOracleAsset` (`Asset::Other("USDC")`) and `SecondaryOracleAsset` (`Asset::Stellar(mainnet_usdc_sac)`), disable `demo_mode`, and retire the keeper so `OracleGuard` reads both Reflector/Pyth feeds natively on-chain. |
+| **3. Live Cross-Chain CCTP V2 Execution** | Builds real Domain 6 → Domain 27 `hookData` targeting Testnet `CctpForwarder`, with a deterministic 4-stage Iris preview in the UI. | Wire live EVM wallet signing (`depositForBurnWithHook` on Base/Ethereum/Arbitrum `TokenMessengerV2`), poll Circle Iris for real attestations, enforce strict `CctpForwarder` caller verification + message-nonce replay protection in `OmnibusVault::on_cctp_receive`, and remove the preview fallback. |
+| **4. Multi-Sleeve Router (`YLDS`, `USDT0`, `MGUSD`)** | Displayed as pre-mainnet blueprint weights in Testnet mode and simulated in Sandbox mode. | Deploy per-asset `YieldAdapter` adapters (or a multi-sleeve router with per-sleeve allocation caps and health checks) wired to live Mainnet RWA and liquidity pools. |
+| **5. Governance, Keys & Soroban Storage TTL** | Single Testnet deployer/guardian EOA keys; manual/on-call TTL bumps. | Move `admin` and `guardian` roles to a hardware multisig + timelock (with guardian restricted strictly to tripping—not draining—the breaker), and run an automated Soroban state-archival TTL bumper for persistent `DataKey::SubAccount(u64)` entries. |
+| **6. External Security Audit & Mainnet Config** | `24/24` Rust unit/integration tests + `21/21` Testnet RPC checks. | Complete an independent Soroban smart-contract security audit, add mainnet contract IDs & `Networks.PUBLIC` RPC config to `config/deployments.json` and `apps/web`, and enable mainnet monitoring/alerting. |
 
 ---
 
