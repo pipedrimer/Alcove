@@ -467,10 +467,30 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 </Badge>
               </div>
               <p className="mt-1 text-xs leading-relaxed text-[#5C5C58]">
-                Official Stellar Soroban browser signer with Protocol 30 CAP-0084 support.
+                Official Stellar Soroban browser wallet. Signs real live Testnet transactions directly.
               </p>
             </div>
             <ChevronRightGlyph className="h-4 w-4 shrink-0 text-[#8A8A84]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleConnect('testnet-burner')}
+            disabled={wallet.connecting}
+            className="pressable flex w-full items-center justify-between gap-4 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-4 text-left hover:border-[#6EE7B7] hover:bg-[#D1FAE5]/60 cursor-pointer disabled:opacity-50"
+          >
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold text-[#065F46]">
+                  Create &amp; Fund Live Testnet Wallet (Friendbot)
+                </span>
+                <Badge tone="emerald">Real On-Chain · 10,000 XLM</Badge>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-[#065F46]/85">
+                No extension needed. Generates a session Testnet keypair funded live via Stellar Friendbot so you can sign real Soroban transactions right now.
+              </p>
+            </div>
+            <ChevronRightGlyph className="h-4 w-4 shrink-0 text-[#065F46]" />
           </button>
 
           <button

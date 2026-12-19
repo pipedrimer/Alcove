@@ -14,7 +14,7 @@ import {
   inspectMuxedContractAddress,
 } from '../lib/muxedAddress';
 import { formatAddress, formatRelativeTime, formatUsd } from '../lib/format';
-import { CopyChip, HoverHint } from '../components/ui/Primitives';
+import { CopyChip, HoverHint, WAddressTerm } from '../components/ui/Primitives';
 import type { CctpStage, CctpTransfer } from '../types/treasury';
 
 interface SourceChainOption {
@@ -219,10 +219,7 @@ export function CctpBridgeView() {
           Cross-Chain Bridge
         </h1>
         <p className="mt-1.5 max-w-2xl text-[15px] leading-relaxed text-[#5C5C58]">
-          Send USDC from Base, Ethereum, or Arbitrum straight into any Stellar{' '}
-          <code className="rounded bg-[#ECEBE5] px-1.5 py-0.5 font-mono text-[13px] text-[#111111]">
-            W...
-          </code>{' '}
+          Send USDC from Base, Ethereum, or Arbitrum straight into any Stellar <WAddressTerm />{' '}
           account—no XLM or trustlines required.
         </p>
       </header>
@@ -447,15 +444,17 @@ export function CctpBridgeView() {
             <div className="mt-3 space-y-2.5 rounded-xl bg-[#F5F4F0] p-4 font-mono text-[11px] text-[#5C5C58]">
               <div className="flex items-center justify-between gap-3">
                 <span>TokenMessengerV2</span>
-                <span className="text-[#111111]">
-                  {formatAddress(selectedChain.tokenMessengerV2, 8, 6)}
-                </span>
+                <CopyChip
+                  value={selectedChain.tokenMessengerV2}
+                  display={formatAddress(selectedChain.tokenMessengerV2, 8, 6)}
+                />
               </div>
               <div className="flex items-center justify-between gap-3">
                 <span>Stellar CctpForwarder</span>
-                <span className="text-[#111111]">
-                  {formatAddress(protocolConfig.cctpForwarderId, 8, 6)}
-                </span>
+                <CopyChip
+                  value={protocolConfig.cctpForwarderId}
+                  display={formatAddress(protocolConfig.cctpForwarderId, 8, 6)}
+                />
               </div>
               <div className="flex items-center justify-between gap-3">
                 <span>Route</span>

@@ -8,7 +8,7 @@ export type NavViewId =
 
 export type NetworkMode = 'sandbox' | 'testnet';
 
-export type WalletProvider = 'varial' | 'metamask-stellar' | 'demo';
+export type WalletProvider = 'varial' | 'testnet-burner' | 'metamask-stellar' | 'demo';
 
 export type AssetSymbol = 'USDC' | 'USDT0' | 'YLDS' | 'MGUSD';
 

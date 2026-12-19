@@ -14,9 +14,10 @@ import {
 import { useTreasury } from '../store/treasuryStore';
 import type { AssetSymbol } from '../types/treasury';
 import { formatAddress, formatRelativeTime, formatUsd } from '../lib/format';
-import { CopyChip, DeterministicQrSvg, HoverHint } from '../components/ui/Primitives';
+import { CopyChip, DeterministicQrSvg, HoverHint, WAddressTerm } from '../components/ui/Primitives';
 
 const DEPOSIT_PRESETS = [1_000, 5_000, 25_000];
+const TESTNET_XLM_PRESETS = [5, 10, 25];
 
 type AssetFilter = 'ALL' | AssetSymbol;
 type SortField = 'balance' | 'yield' | 'newest' | 'name';
@@ -24,6 +25,10 @@ type SortDirection = 'asc' | 'desc';
 
 export function VirtualAccountFactoryView() {
   const {
+    networkMode,
+    wallet,
+    connectWallet,
+    liveTxPending,
     accounts,
     totalGasSavedUsd,
     spawnAccounts,
@@ -145,6 +150,8 @@ export function VirtualAccountFactoryView() {
   const openDrawer = (muxId: string) => {
     setActiveMuxId(muxId);
     setDrawerTab('deposit');
+    setDepositRail('native-stellar');
+    setAmountInput(networkMode === 'testnet' ? '5' : '5000');
     setShowQr(false);
   };
 
@@ -178,11 +185,8 @@ export function VirtualAccountFactoryView() {
           Virtual Accounts
         </h1>
         <p className="mt-1.5 max-w-2xl text-[15px] leading-relaxed text-[#5C5C58]">
-          Every customer or invoice gets its own free Stellar{' '}
-          <code className="rounded bg-[#ECEBE5] px-1.5 py-0.5 font-mono text-[13px] text-[#111111]">
-            W...
-          </code>{' '}
-          deposit address. All balances share one vault.
+          Every customer or invoice gets its own free Stellar <WAddressTerm /> deposit address. All
+          balances share one vault.
         </p>
       </header>
 
@@ -665,7 +669,9 @@ export function VirtualAccountFactoryView() {
                       htmlFor="drawer-amount-input"
                       className="text-xs font-medium text-[#5C5C58]"
                     >
-                      Amount ({activeAccount.asset})
+                      {networkMode === 'testnet' && drawerTab === 'deposit' && depositRail === 'native-stellar'
+                        ? 'Amount (Live Testnet XLM)'
+                        : `Amount (${activeAccount.asset})`}
                     </label>
                     {drawerTab === 'withdraw' && (
                       <button
@@ -678,9 +684,29 @@ export function VirtualAccountFactoryView() {
                     )}
                   </div>
 
+                  {networkMode === 'testnet' &&
+                    drawerTab === 'deposit' &&
+                    depositRail === 'native-stellar' &&
+                    wallet.provider !== 'varial' &&
+                    wallet.provider !== 'testnet-burner' && (
+                      <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2.5 text-xs text-[#92400E]">
+                        <span>Connect Varial or fund a 1-click Friendbot wallet to sign live on Testnet.</span>
+                        <button
+                          type="button"
+                          onClick={() => void connectWallet('testnet-burner')}
+                          disabled={wallet.connecting}
+                          className="shrink-0 rounded-md bg-[#111111] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#262624] cursor-pointer disabled:opacity-50"
+                        >
+                          {wallet.connecting ? 'Funding…' : 'Fund Testnet Wallet'}
+                        </button>
+                      </div>
+                    )}
+
                   <div className="relative">
                     <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 font-mono text-sm text-[#8A8A84]">
-                      $
+                      {networkMode === 'testnet' && drawerTab === 'deposit' && depositRail === 'native-stellar'
+                        ? 'XLM'
+                        : '$'}
                     </span>
                     <input
                       id="drawer-amount-input"
@@ -689,20 +715,29 @@ export function VirtualAccountFactoryView() {
                       step="0.01"
                       value={amountInput}
                       onChange={(e) => setAmountInput(e.target.value)}
-                      className="h-11 w-full rounded-lg border border-[#DCDCD6] bg-white pl-8 pr-4 font-mono text-base font-semibold tabular-nums text-[#111111] focus:border-[#111111] focus:outline-none"
+                      className={`h-11 w-full rounded-lg border border-[#DCDCD6] bg-white pr-4 font-mono text-base font-semibold tabular-nums text-[#111111] focus:border-[#111111] focus:outline-none ${
+                        networkMode === 'testnet' && drawerTab === 'deposit' && depositRail === 'native-stellar'
+                          ? 'pl-13'
+                          : 'pl-8'
+                      }`}
                     />
                   </div>
 
                   {drawerTab === 'deposit' && (
                     <div className="mt-2 flex flex-wrap gap-2">
-                      {DEPOSIT_PRESETS.map((preset) => (
+                      {(networkMode === 'testnet' && depositRail === 'native-stellar'
+                        ? TESTNET_XLM_PRESETS
+                        : DEPOSIT_PRESETS
+                      ).map((preset) => (
                         <button
                           key={preset}
                           type="button"
                           onClick={() => setAmountInput(String(preset))}
                           className="rounded-md border border-[#DCDCD6] bg-white px-2.5 py-1 font-mono text-xs text-[#5C5C58] hover:bg-[#F5F4F0] hover:text-[#111111] cursor-pointer"
                         >
-                          +${preset.toLocaleString('en-US')}
+                          {networkMode === 'testnet' && depositRail === 'native-stellar'
+                            ? `+${preset} XLM`
+                            : `+$${preset.toLocaleString('en-US')}`}
                         </button>
                       ))}
                     </div>
@@ -711,13 +746,18 @@ export function VirtualAccountFactoryView() {
 
                 <button
                   type="submit"
-                  className="pressable h-11 w-full rounded-lg bg-[#111111] text-sm font-medium text-white hover:bg-[#262624] cursor-pointer"
+                  disabled={liveTxPending}
+                  className="pressable h-11 w-full rounded-lg bg-[#111111] text-sm font-medium text-white hover:bg-[#262624] cursor-pointer disabled:opacity-50"
                 >
-                  {drawerTab === 'deposit'
-                    ? depositRail === 'cctp-base'
-                      ? `Bridge $${Number(amountInput || 0).toLocaleString('en-US')} from Base`
-                      : `Deposit $${Number(amountInput || 0).toLocaleString('en-US')}`
-                    : `Withdraw $${Number(amountInput || 0).toLocaleString('en-US')}`}
+                  {liveTxPending
+                    ? 'Signing & Confirming on Stellar Testnet…'
+                    : drawerTab === 'deposit'
+                      ? depositRail === 'cctp-base'
+                        ? `Bridge $${Number(amountInput || 0).toLocaleString('en-US')} from Base`
+                        : networkMode === 'testnet'
+                          ? `Sign & Deposit ${Number(amountInput || 0).toLocaleString('en-US')} XLM on Testnet`
+                          : `Deposit $${Number(amountInput || 0).toLocaleString('en-US')}`
+                      : `Withdraw $${Number(amountInput || 0).toLocaleString('en-US')}`}
                 </button>
               </form>
 

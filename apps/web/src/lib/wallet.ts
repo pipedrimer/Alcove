@@ -1,4 +1,31 @@
+import { Keypair } from '@stellar/stellar-sdk';
 import type { WalletProvider, WalletState } from '../types/treasury';
+
+const BURNER_STORAGE_KEY = 'muxsweep_testnet_burner_secret_v1';
+const HORIZON_TESTNET = 'https://horizon-testnet.stellar.org';
+
+export function getStoredBurnerSecret(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.sessionStorage.getItem(BURNER_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchHorizonXlmBalance(publicKey: string): Promise<number> {
+  try {
+    const res = await fetch(`${HORIZON_TESTNET}/accounts/${encodeURIComponent(publicKey)}`);
+    if (!res.ok) return 0;
+    const data = (await res.json()) as {
+      balances?: Array<{ asset_type: string; balance: string }>;
+    };
+    const native = data.balances?.find((b) => b.asset_type === 'native');
+    return native ? Number(native.balance) : 0;
+  } catch {
+    return 0;
+  }
+}
 
 const DEMO_SIGNER_PUBLIC_KEY =
   'GD6WU64OEP5C4LRBH6NK3MHYIA2ADN6K6II6EXPNVUR3ERBXT4AN4ACD';
@@ -69,6 +96,56 @@ export async function connectWalletProvider(
     };
   }
 
+  if (provider === 'testnet-burner') {
+    try {
+      let kp: Keypair | null = null;
+      const existing = getStoredBurnerSecret();
+      if (existing) {
+        try {
+          const candidate = Keypair.fromSecret(existing);
+          const bal = await fetchHorizonXlmBalance(candidate.publicKey());
+          if (bal > 1) kp = candidate;
+        } catch {
+          window.sessionStorage.removeItem(BURNER_STORAGE_KEY);
+        }
+      }
+
+      if (!kp) {
+        kp = Keypair.random();
+        const fbRes = await fetch(
+          `https://friendbot.stellar.org?addr=${encodeURIComponent(kp.publicKey())}`
+        );
+        if (!fbRes.ok) {
+          throw new Error(`Friendbot funding failed (${fbRes.status})`);
+        }
+        try {
+          window.sessionStorage.setItem(BURNER_STORAGE_KEY, kp.secret());
+        } catch {
+          // ignore session storage errors
+        }
+      }
+
+      const xlmBalance = (await fetchHorizonXlmBalance(kp.publicKey())) || 10000;
+      return {
+        connected: true,
+        provider: 'testnet-burner',
+        publicKey: kp.publicKey(),
+        network: 'TESTNET (Friendbot Live Signer)',
+        networkPassphrase: TESTNET_PASSPHRASE,
+        xlmBalance,
+        usdcBalance: 0,
+        connecting: false,
+        error: null,
+      };
+    } catch (err) {
+      return {
+        connected: false,
+        connecting: false,
+        error: err instanceof Error ? err.message : 'Failed to fund Testnet wallet via Friendbot',
+      };
+    }
+  }
+
   if (provider === 'varial') {
     try {
       const sdk = await loadVarialSdk();
@@ -111,14 +188,15 @@ export async function connectWalletProvider(
       }
 
       const net = sdk.getNetwork ? await sdk.getNetwork() : undefined;
+      const liveXlm = await fetchHorizonXlmBalance(address);
       return {
         connected: true,
         provider: 'varial',
         publicKey: address,
         network: net?.network || 'TESTNET',
         networkPassphrase: net?.networkPassphrase || TESTNET_PASSPHRASE,
-        xlmBalance: 10000,
-        usdcBalance: 250000,
+        xlmBalance: liveXlm || 0,
+        usdcBalance: 0,
         varialDetected: true,
         connecting: false,
         error: null,
@@ -173,6 +251,14 @@ export async function connectWalletProvider(
 }
 
 export async function disconnectWalletProvider(provider: WalletProvider | null): Promise<void> {
+  if (provider === 'testnet-burner') {
+    try {
+      window.sessionStorage.removeItem(BURNER_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    return;
+  }
   if (provider !== 'varial') return;
   try {
     const sdk = await loadVarialSdk();

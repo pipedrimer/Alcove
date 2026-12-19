@@ -21,8 +21,17 @@ import {
   connectWalletProvider,
   detectVarialExtension,
   disconnectWalletProvider,
+  fetchHorizonXlmBalance,
   INITIAL_WALLET_STATE,
 } from '../lib/wallet';
+import {
+  fetchLiveVaultMetrics,
+  submitLiveDepositMuxed,
+  submitLiveHarvestYield,
+  submitLiveSweep,
+  type LiveTxResult,
+  type LiveVaultMetrics,
+} from '../lib/sorobanTestnet';
 import { randomHexHash } from '../lib/format';
 
 const LEGACY_DEPLOY_COST_USD = 12.5; // Contract deploy + Soroban rent + trustline sponsorship estimate
@@ -440,6 +449,10 @@ export interface TreasuryContextValue {
   testnetLedger: number | null;
   lastSyncedAt: string;
   protocolConfig: ProtocolConfig;
+  liveVaultMetrics: LiveVaultMetrics | null;
+  liveTxPending: boolean;
+  lastLiveTx: (LiveTxResult & { action: string }) | null;
+  refreshLiveVaultMetrics: () => Promise<void>;
 
   // Wallet
   wallet: WalletState;
@@ -501,13 +514,16 @@ const TreasuryContext = createContext<TreasuryContextValue | null>(null);
 
 export function TreasuryProvider({ children }: { children: React.ReactNode }) {
   const [activeView, setActiveView] = useState<NavViewId>('overview');
-  const [networkMode, setNetworkModeState] = useState<NetworkMode>('sandbox');
+  const [networkMode, setNetworkModeState] = useState<NetworkMode>('testnet');
   const [protocolConfig, setProtocolConfig] = useState<ProtocolConfig>(() =>
-    getDefaultProtocolConfig('sandbox')
+    getDefaultProtocolConfig('testnet')
   );
   const [apiConnected, setApiConnected] = useState(false);
   const [testnetLedger, setTestnetLedger] = useState<number | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string>(() => new Date().toISOString());
+  const [liveVaultMetrics, setLiveVaultMetrics] = useState<LiveVaultMetrics | null>(null);
+  const [liveTxPending, setLiveTxPending] = useState(false);
+  const [lastLiveTx, setLastLiveTx] = useState<(LiveTxResult & { action: string }) | null>(null);
 
   const [wallet, setWallet] = useState<WalletState>(INITIAL_WALLET_STATE);
   const [shareIndex, setShareIndex] = useState<number>(INITIAL_SHARE_INDEX);
@@ -660,10 +676,16 @@ export function TreasuryProvider({ children }: { children: React.ReactNode }) {
           title:
             next.provider === 'varial'
               ? 'Varial Wallet Connected'
-              : next.provider === 'metamask-stellar'
-                ? 'MetaMask Stellar Snap Connected'
-                : 'Institutional Demo Signer Active',
-          description: next.error || `Signed in on ${next.network}`,
+              : next.provider === 'testnet-burner'
+                ? 'Live Testnet Wallet Funded (10,000 XLM)'
+                : next.provider === 'metamask-stellar'
+                  ? 'MetaMask Stellar Snap Connected'
+                  : 'Sandbox Demo Signer Active',
+          description:
+            next.error ||
+            (next.provider === 'testnet-burner'
+              ? `Funded via Stellar Friendbot (${next.publicKey?.slice(0, 6)}...${next.publicKey?.slice(-4)}). Ready to sign live Testnet transactions!`
+              : `Signed in on ${next.network}`),
           tone: next.error ? 'gold' : 'emerald',
         });
       } else if (next.error) {
@@ -676,6 +698,30 @@ export function TreasuryProvider({ children }: { children: React.ReactNode }) {
     },
     [pushToast]
   );
+
+  const refreshLiveVaultMetrics = useCallback(async () => {
+    const metrics = await fetchLiveVaultMetrics(
+      protocolConfig.omnibusVaultId,
+      protocolConfig.rpcUrl
+    );
+    if (metrics) {
+      setLiveVaultMetrics(metrics);
+    }
+    if (wallet.connected && wallet.publicKey && wallet.provider !== 'demo') {
+      const xlm = await fetchHorizonXlmBalance(wallet.publicKey);
+      if (xlm > 0) {
+        setWallet((prev) => ({ ...prev, xlmBalance: xlm }));
+      }
+    }
+  }, [protocolConfig.omnibusVaultId, protocolConfig.rpcUrl, wallet.connected, wallet.provider, wallet.publicKey]);
+
+  useEffect(() => {
+    void refreshLiveVaultMetrics();
+    const timer = window.setInterval(() => {
+      void refreshLiveVaultMetrics();
+    }, 20_000);
+    return () => window.clearInterval(timer);
+  }, [refreshLiveVaultMetrics]);
 
   const disconnectWallet = useCallback(() => {
     void disconnectWalletProvider(wallet.provider);
@@ -765,6 +811,70 @@ export function TreasuryProvider({ children }: { children: React.ReactNode }) {
       source: 'native-stellar' | 'cctp-base' = 'native-stellar'
     ) => {
       if (!Number.isFinite(amountUsdc) || amountUsdc <= 0) return;
+
+      // LIVE STELLAR TESTNET EXECUTION PATH
+      if (networkMode === 'testnet' && source === 'native-stellar') {
+        if (wallet.provider !== 'varial' && wallet.provider !== 'testnet-burner') {
+          pushToast({
+            title: 'Real Testnet Signer Required',
+            description:
+              'Open the Wallet menu (top right) to connect Varial or click "Create & Fund Live Testnet Wallet (Friendbot)" to sign a real on-chain deposit.',
+            tone: 'gold',
+          });
+          return;
+        }
+
+        const existing = accounts.find((a) => a.muxId === muxId);
+        const wAddress =
+          existing?.wAddress ?? encodeMuxedContractAddress(protocolConfig.omnibusVaultId, muxId);
+        const label = existing?.label ?? `Mux #${muxId}`;
+
+        setLiveTxPending(true);
+        pushToast({
+          title: `Submitting ${amountUsdc} XLM to Stellar Testnet...`,
+          description: `Calling OmnibusVault.deposit_muxed(${wAddress.slice(0, 10)}...${wAddress.slice(-6)})`,
+          tone: 'cyan',
+        });
+
+        void submitLiveDepositMuxed({
+          vaultContractId: protocolConfig.omnibusVaultId,
+          toWAddress: wAddress,
+          amountXlm: amountUsdc,
+          wallet,
+          rpcUrl: protocolConfig.rpcUrl,
+        })
+          .then(async (res) => {
+            setLastLiveTx({ ...res, action: `deposit_muxed (${amountUsdc} XLM → #${muxId})` });
+            appendEvent({
+              type: 'deposit',
+              title: `Live Testnet Deposit → ${label}`,
+              subtitle: `Confirmed on ledger #${res.ledger ?? 'Testnet'} · ${amountUsdc} XLM routed via W... #${muxId}`,
+              amountUsdc,
+              wAddress,
+              muxId,
+              txHash: res.txHash,
+              status: 'finalized',
+            });
+            pushToast({
+              title: `Confirmed on Stellar Testnet! (+${amountUsdc} XLM)`,
+              description: `Tx ${res.txHash.slice(0, 12)}... confirmed on ledger #${res.ledger ?? 'live'}. Vault metrics refreshed.`,
+              tone: 'emerald',
+            });
+            await refreshLiveVaultMetrics();
+          })
+          .catch((err) => {
+            pushToast({
+              title: 'Live Testnet Deposit Failed',
+              description: err instanceof Error ? err.message : 'Transaction rejected on Testnet.',
+              tone: 'crimson',
+            });
+          })
+          .finally(() => {
+            setLiveTxPending(false);
+          });
+        return;
+      }
+
       const now = new Date().toISOString();
       let target: VirtualAccount | undefined;
 
@@ -832,12 +942,17 @@ export function TreasuryProvider({ children }: { children: React.ReactNode }) {
       void treasuryApi.syncDeposit({ muxId, wAddress, amountUsdc, source });
     },
     [
+      accounts,
       appendEvent,
+      networkMode,
       oracle.circuitBreakerTripped,
       protocolConfig.omnibusVaultId,
+      protocolConfig.rpcUrl,
       pushToast,
+      refreshLiveVaultMetrics,
       shareIndex,
       targetYieldAllocationPct,
+      wallet,
     ]
   );
 
@@ -1014,6 +1129,45 @@ export function TreasuryProvider({ children }: { children: React.ReactNode }) {
   );
 
   const triggerOmnibusSweep = useCallback((): boolean => {
+    if (networkMode === 'testnet' && (wallet.provider === 'varial' || wallet.provider === 'testnet-burner')) {
+      setLiveTxPending(true);
+      pushToast({
+        title: 'Submitting Live sweep_to_yield() to Stellar Testnet...',
+        description: `Calling OmnibusVault (${protocolConfig.omnibusVaultId.slice(0, 8)}...)`,
+        tone: 'cyan',
+      });
+      void submitLiveSweep({
+        vaultContractId: protocolConfig.omnibusVaultId,
+        wallet,
+        rpcUrl: protocolConfig.rpcUrl,
+      })
+        .then(async (res) => {
+          setLastLiveTx({ ...res, action: 'sweep_to_yield()' });
+          appendEvent({
+            type: 'sweep',
+            title: 'Live Testnet Omnibus Sweep Executed',
+            subtitle: `Confirmed on ledger #${res.ledger ?? 'Testnet'} · Tx ${res.txHash.slice(0, 12)}...`,
+            txHash: res.txHash,
+            status: 'finalized',
+          });
+          pushToast({
+            title: 'Live Testnet Sweep Confirmed!',
+            description: `Tx ${res.txHash.slice(0, 12)}... confirmed on Stellar Testnet.`,
+            tone: 'emerald',
+          });
+          await refreshLiveVaultMetrics();
+        })
+        .catch((err) => {
+          pushToast({
+            title: 'Live Testnet Sweep Rejected',
+            description: err instanceof Error ? err.message : 'Sweep failed on Testnet.',
+            tone: 'crimson',
+          });
+        })
+        .finally(() => setLiveTxPending(false));
+      return true;
+    }
+
     if (oracle.circuitBreakerTripped) {
       appendEvent({
         type: 'oracle_trip',
@@ -1073,9 +1227,59 @@ export function TreasuryProvider({ children }: { children: React.ReactNode }) {
     });
 
     return true;
-  }, [appendEvent, oracle, pushToast, targetYieldAllocationPct, yieldSleeves]);
+  }, [
+    appendEvent,
+    networkMode,
+    oracle,
+    protocolConfig.omnibusVaultId,
+    protocolConfig.rpcUrl,
+    pushToast,
+    refreshLiveVaultMetrics,
+    targetYieldAllocationPct,
+    wallet,
+    yieldSleeves,
+  ]);
 
   const harvestYield = useCallback((): number => {
+    if (networkMode === 'testnet' && (wallet.provider === 'varial' || wallet.provider === 'testnet-burner')) {
+      setLiveTxPending(true);
+      pushToast({
+        title: 'Submitting Live O(1) harvest_yield() to Stellar Testnet...',
+        description: `Calling OmnibusVault (${protocolConfig.omnibusVaultId.slice(0, 8)}...)`,
+        tone: 'cyan',
+      });
+      void submitLiveHarvestYield({
+        vaultContractId: protocolConfig.omnibusVaultId,
+        wallet,
+        rpcUrl: protocolConfig.rpcUrl,
+      })
+        .then(async (res) => {
+          setLastLiveTx({ ...res, action: 'harvest_yield()' });
+          appendEvent({
+            type: 'harvest',
+            title: 'Live Testnet O(1) Yield Harvested',
+            subtitle: `Confirmed on ledger #${res.ledger ?? 'Testnet'} · share_price_ray updated on-chain`,
+            txHash: res.txHash,
+            status: 'finalized',
+          });
+          pushToast({
+            title: 'Live Testnet Harvest Confirmed!',
+            description: `Tx ${res.txHash.slice(0, 12)}... updated global share_price_ray on-chain.`,
+            tone: 'emerald',
+          });
+          await refreshLiveVaultMetrics();
+        })
+        .catch((err) => {
+          pushToast({
+            title: 'Live Testnet Harvest Failed',
+            description: err instanceof Error ? err.message : 'Harvest failed on Testnet.',
+            tone: 'crimson',
+          });
+        })
+        .finally(() => setLiveTxPending(false));
+      return 0;
+    }
+
     if (oracle.circuitBreakerTripped) {
       pushToast({
         title: 'Harvest Paused — Oracle Circuit Breaker Active',
@@ -1132,7 +1336,18 @@ export function TreasuryProvider({ children }: { children: React.ReactNode }) {
     });
 
     return harvested;
-  }, [accounts, appendEvent, oracle.circuitBreakerTripped, pushToast, shareIndex]);
+  }, [
+    accounts,
+    appendEvent,
+    networkMode,
+    oracle.circuitBreakerTripped,
+    protocolConfig.omnibusVaultId,
+    protocolConfig.rpcUrl,
+    pushToast,
+    refreshLiveVaultMetrics,
+    shareIndex,
+    wallet,
+  ]);
 
   const simulateYieldBloxAttack = useCallback(() => {
     const now = new Date().toISOString();
@@ -1301,6 +1516,10 @@ export function TreasuryProvider({ children }: { children: React.ReactNode }) {
       testnetLedger,
       lastSyncedAt,
       protocolConfig,
+      liveVaultMetrics,
+      liveTxPending,
+      lastLiveTx,
+      refreshLiveVaultMetrics,
       wallet,
       connectWallet,
       disconnectWallet,
@@ -1342,6 +1561,10 @@ export function TreasuryProvider({ children }: { children: React.ReactNode }) {
       testnetLedger,
       lastSyncedAt,
       protocolConfig,
+      liveVaultMetrics,
+      liveTxPending,
+      lastLiveTx,
+      refreshLiveVaultMetrics,
       wallet,
       connectWallet,
       disconnectWallet,

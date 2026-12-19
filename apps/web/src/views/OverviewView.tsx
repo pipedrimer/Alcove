@@ -11,7 +11,7 @@ import {
 import { ArrowRight, Plus, ArrowLeftRight, RefreshCw } from 'lucide-react';
 import { useTreasury } from '../store/treasuryStore';
 import { formatCompactUsd, formatRelativeTime, formatUsd } from '../lib/format';
-import { HoverHint } from '../components/ui/Primitives';
+import { HoverHint, WAddressTerm } from '../components/ui/Primitives';
 import type { NavViewId, SettlementEvent } from '../types/treasury';
 
 type ChartHorizon = '7D' | '30D' | 'ALL';
@@ -68,6 +68,11 @@ function getFriendlyEventTitle(evt: SettlementEvent): string {
 export function OverviewView() {
   const {
     setActiveView,
+    networkMode,
+    setNetworkMode,
+    liveVaultMetrics,
+    liveTxPending,
+    lastLiveTx,
     accounts,
     totalTvlUsdc,
     totalDeployedUsdc,
@@ -187,33 +192,82 @@ export function OverviewView() {
       {/* Section 1 — Clean Hero Header directly on warm-white canvas */}
       <section className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
         <div className="min-w-0">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8A8A84]">
-            TOTAL TREASURY BALANCE
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <HoverHint
+              position="bottom"
+              align="left"
+              title={
+                networkMode === 'testnet'
+                  ? 'Live On-Chain Stellar Testnet Vault'
+                  : 'Pre-Seeded Interactive Sandbox'
+              }
+              hint={
+                networkMode === 'testnet'
+                  ? `Fetched live via Soroban RPC get_vault_metrics() from OmnibusVault (${liveVaultMetrics ? `${liveVaultMetrics.totalManagedXlm.toFixed(4)} XLM managed · ${liveVaultMetrics.deployedXlm.toFixed(4)} XLM deployed` : 'syncing...'}). Connect Varial or a 1-click Friendbot wallet to deposit live on-chain.`
+                  : `Pre-seeded sample accounts (~$1.66M simulated USDC) for pre-mainnet stress testing. Live Testnet vault currently holds ${liveVaultMetrics ? `${liveVaultMetrics.totalManagedXlm.toFixed(4)} XLM` : 'live on-chain XLM'}.`
+              }
+            >
+              <p className="cursor-help text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8A8A84] underline decoration-dotted decoration-[#C8C7BF] underline-offset-4">
+                {networkMode === 'testnet'
+                  ? 'LIVE STELLAR TESTNET VAULT BALANCE'
+                  : 'SIMULATED SANDBOX TREASURY (PRE-MAINNET)'}
+              </p>
+            </HoverHint>
+            {networkMode === 'sandbox' ? (
+              <button
+                type="button"
+                onClick={() => setNetworkMode('testnet')}
+                className="text-[11px] font-medium text-[#1D4ED8] hover:underline cursor-pointer"
+              >
+                Switch to Live Testnet ({liveVaultMetrics ? `${liveVaultMetrics.totalManagedXlm.toFixed(2)} XLM` : 'live'}) →
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-[#065F46]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" aria-hidden="true" />
+                Live RPC · {liveVaultMetrics ? `${liveVaultMetrics.activeSubAccounts} on-chain sub-acct` : 'Syncing...'}
+              </span>
+            )}
+            {lastLiveTx && (
+              <a
+                href={lastLiveTx.explorerUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-[#1D4ED8] hover:underline"
+              >
+                Latest tx: {lastLiveTx.txHash.slice(0, 8)}… ↗
+              </a>
+            )}
+          </div>
 
           <div className="mt-2 flex flex-wrap items-center gap-3.5">
             <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight tabular-nums text-[#111111]">
-              {formatUsd(totalTvlUsdc, 2)}
+              {networkMode === 'testnet'
+                ? liveVaultMetrics
+                  ? `${liveVaultMetrics.totalManagedXlm.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 7 })} XLM`
+                  : 'Loading Testnet…'
+                : formatUsd(totalTvlUsdc, 2)}
             </h1>
 
-            {oracle.circuitBreakerTripped ? (
+            {oracle.circuitBreakerTripped || (networkMode === 'testnet' && liveVaultMetrics && !liveVaultMetrics.oracleHealthy) ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FECACA] bg-[#FEF2F2] px-3 py-1 text-xs font-medium text-[#B91C1C]">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#B91C1C]" aria-hidden="true" />
                 Shield Tripped
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-1 text-xs font-medium tabular-nums text-[#065F46]">
-                +{blendedApyPct.toFixed(2)}% APY
+                {networkMode === 'testnet' ? '+7.20% Testnet APY' : `+${blendedApyPct.toFixed(2)}% APY`}
+              </span>
+            )}
+            {liveTxPending && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-1 text-xs font-medium text-[#1D4ED8]">
+                Confirming on Stellar Testnet…
               </span>
             )}
           </div>
 
           <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-[#5C5C58]">
-            Create unlimited free Stellar deposit addresses (
-            <code className="rounded bg-[#ECEBE5] px-1.5 py-0.5 font-mono text-[13px] text-[#111111]">
-              W...
-            </code>
-            ) backed by one vault. Idle cash earns yield automatically.
+            Create unlimited free Stellar deposit addresses (<WAddressTerm />) backed by one vault.
+            Idle cash earns yield automatically.
           </p>
         </div>
 
@@ -322,9 +376,7 @@ export function OverviewView() {
               <li>
                 <strong className="font-medium text-[#111111]">Free virtual addresses ($0):</strong>{' '}
                 One shared Stellar vault creates unlimited customer deposit addresses (
-                <code className="rounded bg-[#ECEBE5] px-1.5 py-0.5 font-mono text-[12px] text-[#111111]">
-                  W...
-                </code>
+                <WAddressTerm />
                 ) with zero extra contracts or rent.
               </li>
               <li>
@@ -348,19 +400,27 @@ export function OverviewView() {
         className="grid grid-cols-1 divide-y divide-[#E6E5DF] rounded-xl border border-[#E6E5DF] bg-white md:grid-cols-3 md:divide-x md:divide-y-0"
       >
         <div className="p-6">
-          <p className="text-xs font-medium text-[#5C5C58]">Earning Yield</p>
+          <p className="text-xs font-medium text-[#5C5C58]">
+            {networkMode === 'testnet' ? 'Deployed in Yield (On-Chain)' : 'Earning Yield'}
+          </p>
           <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums text-[#111111]">
-            {formatUsd(totalDeployedUsdc, 2)}
+            {networkMode === 'testnet' && liveVaultMetrics
+              ? `${liveVaultMetrics.deployedXlm.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} XLM`
+              : formatUsd(totalDeployedUsdc, 2)}
           </p>
           <p className="mt-1.5 text-xs font-medium tabular-nums text-[#065F46]">
-            +{formatUsd(totalAccruedYieldUsdc, 2)} earned so far
+            {networkMode === 'testnet' && liveVaultMetrics
+              ? `Idle buffer: ${liveVaultMetrics.idleXlm.toFixed(4)} XLM · idx ${liveVaultMetrics.sharePrice.toFixed(6)}`
+              : `+${formatUsd(totalAccruedYieldUsdc, 2)} earned so far`}
           </p>
         </div>
 
         <div className="p-6">
           <p className="text-xs font-medium text-[#5C5C58]">Virtual Deposit Accounts</p>
           <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums text-[#111111]">
-            {accounts.length} active
+            {networkMode === 'testnet' && liveVaultMetrics
+              ? `${liveVaultMetrics.activeSubAccounts} on-chain · ${accounts.length} ready`
+              : `${accounts.length} active`}
           </p>
           <p className="mt-1.5 text-xs tabular-nums text-[#5C5C58]">
             {formatUsd(totalGasSavedUsd, 0)} saved in contract deploys &amp; rent
@@ -369,16 +429,30 @@ export function OverviewView() {
 
         <div className="p-6">
           <p className="text-xs font-medium text-[#5C5C58]">Safety Shield</p>
-          <p
-            className={`mt-2 text-2xl font-semibold tracking-tight ${
-              oracle.circuitBreakerTripped ? 'text-[#B91C1C]' : 'text-[#065F46]'
-            }`}
-          >
-            {oracle.circuitBreakerTripped ? 'Paused (Protected)' : 'Healthy'}
-          </p>
-          <p className="mt-1.5 text-xs tabular-nums text-[#5C5C58]">
-            Withdrawals always open · {oracle.currentDeviationBps} bps spread
-          </p>
+          {(() => {
+            const shieldTripped =
+              networkMode === 'testnet' && liveVaultMetrics
+                ? !liveVaultMetrics.oracleHealthy
+                : oracle.circuitBreakerTripped;
+            return (
+              <>
+                <p
+                  className={`mt-2 text-2xl font-semibold tracking-tight ${
+                    shieldTripped ? 'text-[#B91C1C]' : 'text-[#065F46]'
+                  }`}
+                >
+                  {shieldTripped ? 'Paused (Protected)' : 'Healthy'}
+                </p>
+                <p className="mt-1.5 text-xs tabular-nums text-[#5C5C58]">
+                  {networkMode === 'testnet'
+                    ? shieldTripped
+                      ? 'Withdrawals open · on-chain OracleGuard tripped'
+                      : 'Live SEP-40 OracleGuard verified · exits open'
+                    : `Withdrawals always open · ${oracle.currentDeviationBps} bps spread`}
+                </p>
+              </>
+            );
+          })()}
         </div>
       </section>
 

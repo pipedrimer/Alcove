@@ -211,6 +211,28 @@ export function CopyChip({
   className?: string;
 }) {
   const [copied, setCopied] = useState(false);
+  const [tipRect, setTipRect] = useState<{ left: number; top: number; placeBelow: boolean } | null>(
+    null
+  );
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const isTruncated = Boolean(display && display !== value);
+
+  const openTip = () => {
+    if (!isTruncated || !btnRef.current) return;
+    const rect = btnRef.current.getBoundingClientRect();
+    const placeBelow = rect.top < 110;
+    const clampedLeft = Math.min(
+      Math.max(rect.left + rect.width / 2, 180),
+      window.innerWidth - 180
+    );
+    setTipRect({
+      left: clampedLeft,
+      top: placeBelow ? rect.bottom + 8 : rect.top - 8,
+      placeBelow,
+    });
+  };
+
+  const closeTip = () => setTipRect(null);
 
   const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -223,13 +245,16 @@ export function CopyChip({
     }
   };
 
-  const isTruncated = Boolean(display && display !== value);
-
   return (
-    <span className="group/copy relative inline-flex max-w-full items-center">
+    <span className="relative inline-flex max-w-full items-center">
       <button
+        ref={btnRef}
         type="button"
         onClick={handleCopy}
+        onMouseEnter={openTip}
+        onMouseLeave={closeTip}
+        onFocus={openTip}
+        onBlur={closeTip}
         title={value}
         aria-label={copied ? `Copied ${value}` : `Copy ${value}`}
         className={`pressable group inline-flex max-w-full items-center gap-1.5 rounded-md border border-[#E6E5DF] bg-[#F3F2EE] px-2 py-1 font-mono text-[11.5px] text-[#111111] hover:border-[#CFCFC8] hover:bg-[#ECEBE5] cursor-pointer ${className}`}
@@ -241,19 +266,92 @@ export function CopyChip({
           <CopyGlyph className="h-3 w-3 shrink-0 text-[#8A8A84] group-hover:text-[#111111]" />
         )}
       </button>
-      {isTruncated && (
+      {isTruncated && tipRect && (
         <span
           role="tooltip"
-          className="pointer-events-none invisible absolute bottom-full left-1/2 z-[95] mb-2 w-max max-w-[340px] -translate-x-1/2 rounded-lg border border-[#262624] bg-[#111111] px-3 py-2 text-left font-mono text-[11px] leading-snug text-[#F7F6F3] opacity-0 shadow-[0_12px_32px_-8px_rgba(17,17,17,0.45)] transition-opacity duration-75 group-hover/copy:visible group-hover/copy:opacity-100 group-focus-within/copy:visible group-focus-within/copy:opacity-100"
+          style={{
+            position: 'fixed',
+            left: `${tipRect.left}px`,
+            top: `${tipRect.top}px`,
+            transform: tipRect.placeBelow ? 'translate(-50%, 0)' : 'translate(-50%, -100%)',
+          }}
+          className="pointer-events-none z-[9999] w-max max-w-[360px] rounded-lg border border-[#262624] bg-[#111111] px-3 py-2 text-left font-mono text-[11px] leading-snug text-[#F7F6F3] shadow-[0_12px_32px_-8px_rgba(17,17,17,0.48)]"
         >
           <span className="block break-all text-white">{value}</span>
           <span className="mt-1 block font-sans text-[10.5px] text-[#A3A39D]">
-            {copied ? 'Copied to clipboard' : 'Click to copy full address'}
+            {copied ? 'Copied to clipboard' : 'Full value · click to copy'}
           </span>
-          <span
-            aria-hidden="true"
-            className="absolute -bottom-1 left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 border-r border-b border-[#262624] bg-[#111111]"
-          />
+        </span>
+      )}
+    </span>
+  );
+}
+
+/* ── WAddressTerm (Inline W... badge with full live 69-char example on hover) */
+
+const LIVE_W_EXAMPLE =
+  'WDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIAAAAAAAAAAD5HWZO';
+
+export function WAddressTerm({
+  example = LIVE_W_EXAMPLE,
+  className = '',
+}: {
+  example?: string;
+  className?: string;
+}) {
+  const [tipRect, setTipRect] = useState<{ left: number; top: number; placeBelow: boolean } | null>(
+    null
+  );
+  const elRef = useRef<HTMLSpanElement>(null);
+
+  const openTip = () => {
+    if (!elRef.current) return;
+    const rect = elRef.current.getBoundingClientRect();
+    const placeBelow = rect.top < 140;
+    const clampedLeft = Math.min(
+      Math.max(rect.left + rect.width / 2, 190),
+      window.innerWidth - 190
+    );
+    setTipRect({
+      left: clampedLeft,
+      top: placeBelow ? rect.bottom + 8 : rect.top - 8,
+      placeBelow,
+    });
+  };
+
+  return (
+    <span
+      ref={elRef}
+      tabIndex={0}
+      onMouseEnter={openTip}
+      onMouseLeave={() => setTipRect(null)}
+      onFocus={openTip}
+      onBlur={() => setTipRect(null)}
+      title={`CAP-0084 Muxed Contract Address (69 chars). Example: ${example}`}
+      className={`inline-flex cursor-help items-center rounded border border-[#DCDCD6] bg-[#ECEBE5] px-1.5 py-0.5 font-mono text-[12px] text-[#111111] underline decoration-dotted decoration-[#8A8A84] underline-offset-2 ${className}`}
+    >
+      W...
+      {tipRect && (
+        <span
+          role="tooltip"
+          style={{
+            position: 'fixed',
+            left: `${tipRect.left}px`,
+            top: `${tipRect.top}px`,
+            transform: tipRect.placeBelow ? 'translate(-50%, 0)' : 'translate(-50%, -100%)',
+          }}
+          className="pointer-events-none z-[9999] w-[340px] rounded-lg border border-[#262624] bg-[#111111] px-3 py-2.5 text-left font-sans text-[11.5px] leading-relaxed font-normal text-[#F7F6F3] shadow-[0_14px_34px_-8px_rgba(17,17,17,0.5)]"
+        >
+          <span className="block text-[11px] font-semibold text-white">
+            Virtual Deposit Address (CAP-0084 · 69 chars)
+          </span>
+          <span className="mt-0.5 block text-[#D6D5CE]">
+            &ldquo;W...&rdquo; is a Stellar Protocol 30 address format that combines one shared vault
+            with a unique customer ID—no new contract needed.
+          </span>
+          <span className="mt-1.5 block rounded bg-white/10 px-2 py-1 font-mono text-[10.5px] break-all text-[#93C5FD]">
+            {example}
+          </span>
         </span>
       )}
     </span>

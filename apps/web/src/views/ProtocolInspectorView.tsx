@@ -6,7 +6,7 @@ import {
   inspectMuxedContractAddress,
   MAX_U64,
 } from '../lib/muxedAddress';
-import { CopyChip, HoverHint } from '../components/ui/Primitives';
+import { CopyChip, HoverHint, WAddressTerm } from '../components/ui/Primitives';
 import { formatAddress, formatNumber } from '../lib/format';
 
 type CodeTabId = 'rust' | 'typescript' | 'cli';
@@ -585,7 +585,7 @@ stellar contract invoke \\
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-[#111111]">
-              Interactive <code className="font-mono text-[#1D4ED8]">W...</code> Address Inspector
+              Interactive <WAddressTerm /> Address Inspector
             </h2>
             <p className="mt-0.5 text-xs text-[#8A8A84]">
               Paste any 69-character CAP-0084 muxed contract address or derive one from a u64
@@ -710,10 +710,16 @@ stellar contract invoke \\
               <div className="text-[11px] font-medium text-[#5C5C58]">
                 Bytes 1–32 · 32-Byte Vault Hash
               </div>
-              <div className="mt-2 font-mono text-sm font-semibold text-[#111111] truncate">
+              <div
+                className="mt-2 font-mono text-sm font-semibold text-[#111111] truncate"
+                title={breakdown.valid ? breakdown.contractId : undefined}
+              >
                 {breakdown.valid ? formatAddress(breakdown.contractId, 7, 6) : '—'}
               </div>
-              <div className="mt-1.5 font-mono text-[11px] text-[#8A8A84] truncate">
+              <div
+                className="mt-1.5 font-mono text-[11px] text-[#8A8A84] truncate"
+                title={breakdown.contractHashHex ? `0x${breakdown.contractHashHex}` : undefined}
+              >
                 {breakdown.contractHashHex ? `0x${breakdown.contractHashHex.slice(0, 16)}…` : '—'}
               </div>
             </div>
