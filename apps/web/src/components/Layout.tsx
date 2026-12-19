@@ -1,0 +1,432 @@
+import React, { useEffect, useState } from 'react';
+import type { NavViewId, WalletProvider } from '../types/treasury';
+import { useTreasury } from '../store/treasuryStore';
+import { formatAddress, formatCompactUsd, formatNumber } from '../lib/format';
+import { Badge, Button, Modal, ToastStack } from './ui/Primitives';
+
+interface NavItemConfig {
+  id: NavViewId;
+  label: string;
+}
+
+const NAV_ITEMS: NavItemConfig[] = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'factory', label: 'Accounts' },
+  { id: 'cctp', label: 'Bridge' },
+  { id: 'yield', label: 'Yield' },
+  { id: 'oracle', label: 'Safety' },
+  { id: 'inspector', label: 'Proofs' },
+];
+
+function MuxSweepMark() {
+  return (
+    <svg
+      width="26"
+      height="26"
+      viewBox="0 0 28 28"
+      fill="none"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <rect width="28" height="28" rx="7" fill="#111111" />
+      <path
+        d="M7.5 18.5V9.5L11.75 15L16 9.5V18.5"
+        stroke="#FFFFFF"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="20.25" cy="10.25" r="1.75" fill="#FFFFFF" />
+      <path
+        d="M18.75 18.5H21.75"
+        stroke="#FFFFFF"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function ChevronRightGlyph({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M6 3.5L10.5 8L6 12.5" />
+    </svg>
+  );
+}
+
+function MenuGlyph({ open }: { open: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 18 18"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      className="h-4 w-4"
+      aria-hidden="true"
+    >
+      {open ? (
+        <path d="M4.5 4.5l9 9M13.5 4.5l-9 9" />
+      ) : (
+        <>
+          <path d="M3 5.5h12" />
+          <path d="M3 9h12" />
+          <path d="M3 12.5h12" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+export function Layout({ children }: { children: React.ReactNode }) {
+  const {
+    activeView,
+    setActiveView,
+    networkMode,
+    setNetworkMode,
+    protocolConfig,
+    wallet,
+    connectWallet,
+    disconnectWallet,
+    oracle,
+    toasts,
+    dismissToast,
+  } = useTreasury();
+
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [walletModalOpen, setWalletModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileNavOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileNavOpen]);
+
+  const handleSelectView = (view: NavViewId) => {
+    setActiveView(view);
+    setMobileNavOpen(false);
+  };
+
+  const handleConnect = async (provider: WalletProvider) => {
+    await connectWallet(provider);
+    setWalletModalOpen(false);
+  };
+
+  const vaultShortId = formatAddress(protocolConfig.omnibusVaultId, 4, 4);
+
+  return (
+    <div className="min-h-[100dvh] flex flex-col bg-[#F7F6F3] text-[#111111]">
+      {/* Accessible Skip Link — strictly sr-only until keyboard focused */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-[#111111] focus:px-4 focus:py-2 focus:text-white focus:text-sm focus:font-medium"
+      >
+        Skip to main content
+      </a>
+
+      {/* Sticky 64px Pure White Editorial Header */}
+      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-[#E6E5DF]">
+        <div className="h-16 max-w-[1160px] mx-auto px-6 flex items-center justify-between gap-6">
+          {/* Left: Brand Mark & Wordmark */}
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleSelectView('overview')}
+              className="pressable inline-flex items-center gap-2.5 text-left cursor-pointer rounded-lg py-1"
+              aria-label="MuxSweep home"
+            >
+              <MuxSweepMark />
+              <span className="text-[15px] font-semibold tracking-[-0.015em] text-[#111111]">
+                MuxSweep
+              </span>
+            </button>
+          </div>
+
+          {/* Center: 6 Clean Single-Word Nav Items */}
+          <nav
+            aria-label="Primary treasury navigation"
+            className="hidden md:flex items-center gap-1"
+          >
+            {NAV_ITEMS.map((item) => {
+              const isActive = activeView === item.id;
+              const showTrippedDot = item.id === 'oracle' && oracle.circuitBreakerTripped;
+
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelectView(item.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`pressable relative inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13.5px] cursor-pointer ${
+                    isActive
+                      ? 'bg-[#F2F1EC] text-[#111111] font-semibold'
+                      : 'text-[#5C5C58] font-medium hover:text-[#111111] hover:bg-[#F7F6F3]'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {showTrippedDot && (
+                    <span
+                      className="h-1.5 w-1.5 rounded-full bg-[#DC2626]"
+                      aria-label="Safety shield active"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right: Environment Toggle + Wallet Pill + Mobile Menu */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                setNetworkMode(networkMode === 'sandbox' ? 'testnet' : 'sandbox')
+              }
+              title={
+                networkMode === 'testnet'
+                  ? 'Connected to live Stellar Testnet (click to switch to Sandbox)'
+                  : 'Running interactive Sandbox (click to switch to Live Testnet)'
+              }
+              aria-label={`Environment: ${networkMode === 'testnet' ? 'Testnet' : 'Sandbox'}. Click to switch.`}
+              className="pressable inline-flex items-center gap-1.5 h-8 rounded-lg border border-[#E6E5DF] bg-[#F7F6F3] px-2.5 text-xs font-medium text-[#111111] hover:border-[#CFCFC8] hover:bg-[#F2F1EC] cursor-pointer"
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  networkMode === 'testnet' ? 'bg-[#059669]' : 'bg-[#D97706]'
+                }`}
+                aria-hidden="true"
+              />
+              <span>{networkMode === 'testnet' ? 'Testnet' : 'Sandbox'}</span>
+            </button>
+
+            {wallet.connected && wallet.publicKey ? (
+              <button
+                type="button"
+                onClick={() => setWalletModalOpen(true)}
+                aria-label="Manage connected Stellar wallet"
+                className="pressable inline-flex items-center gap-2 h-8 rounded-lg border border-[#DCDCD6] bg-white px-3 text-xs font-medium text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" aria-hidden="true" />
+                <span className="font-mono text-[11.5px] tabular-nums">
+                  {formatAddress(wallet.publicKey, 4, 4)}
+                </span>
+              </button>
+            ) : (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => setWalletModalOpen(true)}
+              >
+                Connect Wallet
+              </Button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen((prev) => !prev)}
+              aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={mobileNavOpen}
+              className="pressable inline-flex md:hidden h-8 w-8 items-center justify-center rounded-lg border border-[#E6E5DF] bg-white text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
+            >
+              <MenuGlyph open={mobileNavOpen} />
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile Navigation Menu */}
+        {mobileNavOpen && (
+          <nav
+            aria-label="Mobile treasury navigation"
+            className="md:hidden border-t border-[#E6E5DF] bg-white px-6 py-3"
+          >
+            <div className="grid grid-cols-2 gap-1.5">
+              {NAV_ITEMS.map((item) => {
+                const isActive = activeView === item.id;
+                const showTrippedDot = item.id === 'oracle' && oracle.circuitBreakerTripped;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelectView(item.id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`pressable flex items-center justify-between rounded-lg px-3 py-2 text-sm text-left cursor-pointer ${
+                      isActive
+                        ? 'bg-[#F2F1EC] text-[#111111] font-semibold'
+                        : 'text-[#5C5C58] font-medium hover:bg-[#F7F6F3] hover:text-[#111111]'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {showTrippedDot && (
+                      <span
+                        className="h-1.5 w-1.5 rounded-full bg-[#DC2626]"
+                        aria-label="Safety shield active"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+        )}
+      </header>
+
+      {/* Circuit Breaker Alert Strip (only when tripped) */}
+      {oracle.circuitBreakerTripped && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="bg-[#FEF2F2] border-b border-[#FECACA] text-[#991B1B]"
+        >
+          <div className="max-w-[1160px] mx-auto px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-[13px]">
+            <p className="m-0 leading-snug">
+              Safety Shield active — automatic yield sweeps are paused while oracle prices diverge.
+              Your withdrawals remain 100% open.
+            </p>
+            <button
+              type="button"
+              onClick={() => handleSelectView('oracle')}
+              className="pressable inline-flex items-center gap-1 font-semibold text-[#B91C1C] underline underline-offset-4 hover:text-[#7F1D1D] cursor-pointer shrink-0"
+            >
+              <span>Inspect Shield</span>
+              <ChevronRightGlyph className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content Container */}
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="max-w-[1160px] w-full flex-1 mx-auto px-6 py-10 sm:py-12 focus:outline-none"
+      >
+        {children}
+      </main>
+
+      {/* Minimal 1-Line Clean Editorial Footer */}
+      <footer className="border-t border-[#E6E5DF] bg-[#F7F6F3]">
+        <div className="max-w-[1160px] mx-auto px-6 py-6 flex flex-wrap items-center justify-between gap-2 text-xs text-[#8A8A84]">
+          <p className="m-0">
+            MuxSweep · Built on Stellar Protocol 30 (CAP-0084) · Live Testnet Vault{' '}
+            <span className="font-mono text-[#5C5C58]">{vaultShortId}</span>
+          </p>
+        </div>
+      </footer>
+
+      {/* Clean Editorial Wallet Connection Modal */}
+      <Modal
+        open={walletModalOpen}
+        onClose={() => setWalletModalOpen(false)}
+        title="Stellar Treasury Signer"
+        subtitle="Connect Varial (formerly Freighter), MetaMask Stellar Snap, or use the built-in institutional signer."
+      >
+        <div className="space-y-3">
+          {wallet.connected && wallet.publicKey && (
+            <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#065F46]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" aria-hidden="true" />
+                    <span>Connected ({wallet.provider})</span>
+                  </div>
+                  <p className="mt-1 truncate font-mono text-xs text-[#111111]">
+                    {wallet.publicKey}
+                  </p>
+                  <p className="mt-0.5 text-[11.5px] text-[#5C5C58] tabular-nums">
+                    {wallet.network} · {formatNumber(wallet.xlmBalance, 1)} XLM ·{' '}
+                    {formatCompactUsd(wallet.usdcBalance)} USDC
+                  </p>
+                </div>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={() => {
+                    disconnectWallet();
+                    setWalletModalOpen(false);
+                  }}
+                >
+                  Disconnect
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void handleConnect('varial')}
+            disabled={wallet.connecting}
+            className="pressable flex w-full items-center justify-between gap-4 rounded-xl border border-[#E6E5DF] bg-[#F7F6F3] p-4 text-left hover:border-[#CFCFC8] hover:bg-[#F2F1EC] cursor-pointer disabled:opacity-50"
+          >
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold text-[#111111]">Varial Wallet</span>
+                <Badge tone={wallet.varialDetected ? 'emerald' : 'cyan'}>
+                  {wallet.varialDetected ? 'Detected' : '@stellar/varial-sdk v7'}
+                </Badge>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-[#5C5C58]">
+                Official Stellar Soroban browser signer with Protocol 30 CAP-0084 support.
+              </p>
+            </div>
+            <ChevronRightGlyph className="h-4 w-4 shrink-0 text-[#8A8A84]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleConnect('metamask-stellar')}
+            disabled={wallet.connecting}
+            className="pressable flex w-full items-center justify-between gap-4 rounded-xl border border-[#E6E5DF] bg-[#F7F6F3] p-4 text-left hover:border-[#CFCFC8] hover:bg-[#F2F1EC] cursor-pointer disabled:opacity-50"
+          >
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold text-[#111111]">
+                  MetaMask Stellar Snap
+                </span>
+                <Badge tone="neutral">Cross-Chain EVM + XLM</Badge>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-[#5C5C58]">
+                Sign Base Sepolia CCTP burns and Stellar receive hooks from one wallet.
+              </p>
+            </div>
+            <ChevronRightGlyph className="h-4 w-4 shrink-0 text-[#8A8A84]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleConnect('demo')}
+            disabled={wallet.connecting}
+            className="pressable flex w-full items-center justify-between gap-4 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-4 text-left hover:border-[#FCD34D] hover:bg-[#FEF3C7]/60 cursor-pointer disabled:opacity-50"
+          >
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold text-[#111111]">
+                  Institutional Demo Signer
+                </span>
+                <Badge tone="gold">Instant Demo</Badge>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-[#5C5C58]">
+                Pre-funded Testnet treasury keypair for immediate full-stack demonstrations.
+              </p>
+            </div>
+            <ChevronRightGlyph className="h-4 w-4 shrink-0 text-[#92400E]" />
+          </button>
+        </div>
+      </Modal>
+
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
+    </div>
+  );
+}

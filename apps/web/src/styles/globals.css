@@ -1,0 +1,217 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: #F7F6F3;
+  --color-surface: #FFFFFF;
+  --color-inset: #F3F2EE;
+  --color-hairline: #E6E5DF;
+
+  --color-ink: #111111;
+  --color-ink-secondary: #5C5C58;
+  --color-ink-muted: #8A8A84;
+
+  --color-emerald-bg: #ECFDF5;
+  --color-emerald-border: #A7F3D0;
+  --color-emerald-ink: #065F46;
+
+  --color-ice-bg: #EFF6FF;
+  --color-ice-border: #BFDBFE;
+  --color-ice-ink: #1D4ED8;
+
+  --color-amber-bg: #FFFBEB;
+  --color-amber-border: #FDE68A;
+  --color-amber-ink: #92400E;
+
+  --color-crimson-bg: #FEF2F2;
+  --color-crimson-border: #FECACA;
+  --color-crimson-ink: #B91C1C;
+  --color-crimson-solid: #DC2626;
+}
+
+:root {
+  color-scheme: light;
+
+  --bg-canvas: #F7F6F3;
+  --bg-surface: #FFFFFF;
+  --bg-inset: #F3F2EE;
+
+  --border-hairline: #E6E5DF;
+  --border-emphasis: #DCDCD6;
+
+  --text-primary: #111111;
+  --text-secondary: #5C5C58;
+  --text-muted: #8A8A84;
+
+  /* Quiet physical easing */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100dvh;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  line-height: 1.55;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Tabular precision numbers for all financial and protocol figures */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Editorial serif for hero headlines and primary balances */
+.font-editorial {
+  font-family: var(--font-serif);
+  letter-spacing: -0.02em;
+  line-height: 1.08;
+}
+
+/* Crisp light editorial card primitives */
+.treasury-panel {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+
+.treasury-panel-elevated {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+/* Subtle tactile press feedback */
+.pressable {
+  transition:
+    transform 150ms var(--ease-out),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.pressable:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* High-contrast keyboard focus rings */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid #111111;
+  outline-offset: 2px;
+}
+
+/* Screen-reader only live region utility */
+.sr-only-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Modal & Drawer entrances */
+.modal-surface {
+  animation: modalEnter 180ms var(--ease-out) both;
+}
+
+.drawer-surface {
+  animation: drawerEnter 240ms var(--ease-drawer) both;
+}
+
+@keyframes modalEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes drawerEnter {
+  from {
+    opacity: 0;
+    transform: translateX(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes pulseRing {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.55;
+  }
+  70% {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+}
+
+.status-pulse-ring {
+  animation: pulseRing 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* Minimal hairline scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(17, 17, 17, 0.14);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(17, 17, 17, 0.28);
+  background-clip: content-box;
+}
+
+/* Reduced motion compliance */
+@media (prefers-reduced-motion: reduce) {
+  .modal-surface,
+  .drawer-surface,
+  .status-pulse-ring {
+    animation: none !important;
+  }
+
+  .pressable {
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease !important;
+  }
+
+  .pressable:active:not(:disabled) {
+    transform: none !important;
+  }
+}

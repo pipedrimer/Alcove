@@ -1,0 +1,157 @@
+{
+  "network": "testnet",
+  "protocolVersion": 30,
+  "rpcUrl": "https://soroban-testnet.stellar.org",
+  "horizonUrl": "https://horizon-testnet.stellar.org",
+  "networkPassphrase": "Test SDF Network ; September 2015",
+  "explorerBaseUrl": "https://stellar.expert/explorer/testnet",
+  "deployedAt": "2026-12-19T14:06:16Z",
+  "status": "deployed_and_verified",
+  "vaultContractId": "CDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIC7A",
+  "oracleGuardContractId": "CCEFPVZSV7P2UW5U2BP4F4SBAZJJJKVQ6HILA43CJBSJILBTDLVU4N2F",
+  "yieldAdapterContractId": "CB4W7H2HEU5HLBM4PPWI4DWMKPTBIAPVZTGFYCNPIIJSX3L4H7HFKVVK",
+  "cctpForwarderContractId": "CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ",
+  "usdcSacContractId": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+  "xlmSacContractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+  "assetContractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+  "blendTestnetPoolId": "CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF",
+  "reflectorExternalOracleId": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
+  "reflectorDexOracleId": "CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQXOQHRGHK4D6HLP",
+  "accounts": {
+    "deployer": "GBY5Z3LDONXR3WST6ORWFY4FE6YME7SI5PQRWUBIRG5QJZZZMTMXTJQN",
+    "guardian": "GCB5I3IZMB5O34QSXPFXHHKVKZQ3JK3YS62CX3JQWDMWQMUMGAA6JRZO",
+    "depositor": "GBBBWETNG2RZO4X7YPAEF4CZ6ZFCG5PTV5Q6XPJNKTKKSGAHF76K2M4Z"
+  },
+  "externalContracts": {
+    "usdcSac": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+    "nativeXlmSac": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    "cctpForwarder": "CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ",
+    "blendTestnetV2Pool": "CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF",
+    "reflectorExternalOracle": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
+    "reflectorStellarDexOracle": "CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQXOQHRGHK4D6HLP"
+  },
+  "contracts": {
+    "omnibusVault": {
+      "contractId": "CDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIC7A",
+      "wasmHash": "b543420a9d503ba21d4a03698f433911ebf881e2a0a649d9545068a201db9bd9",
+      "wasmPath": "contracts/omnibus_vault/target/wasm32v1-none/release/omnibus_vault.wasm",
+      "uploadTx": "68d3b0a4f94d724471763db3446b642060d8f284e12910ad0024260f0a48b5a2",
+      "uploadTxUrl": "https://stellar.expert/explorer/testnet/tx/68d3b0a4f94d724471763db3446b642060d8f284e12910ad0024260f0a48b5a2",
+      "initTx": "cbf82cd0a33becc054208e3d4a6219290400dde0b790b533f624180819ed474e",
+      "initTxUrl": "https://stellar.expert/explorer/testnet/tx/cbf82cd0a33becc054208e3d4a6219290400dde0b790b533f624180819ed474e",
+      "deployTxHash": "cbf82cd0a33becc054208e3d4a6219290400dde0b790b533f624180819ed474e",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/contract/CDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIC7A"
+    },
+    "oracleGuard": {
+      "contractId": "CCEFPVZSV7P2UW5U2BP4F4SBAZJJJKVQ6HILA43CJBSJILBTDLVU4N2F",
+      "wasmHash": "3a069274896ca5c7086214e0af79299be1bc5e2832afc70f6b774daf83f5f926",
+      "wasmPath": "contracts/oracle_guard/target/wasm32v1-none/release/oracle_guard.wasm",
+      "uploadTx": "cede44e7d905b2b6cfc2f3d48ebb26993e327de737e0bcfb8876120452933b78",
+      "uploadTxUrl": "https://stellar.expert/explorer/testnet/tx/cede44e7d905b2b6cfc2f3d48ebb26993e327de737e0bcfb8876120452933b78",
+      "initTx": "01ef0b78b50b046d54a4ace82349c852eb12b5b69622b272f9d8ae8a36f0468b",
+      "initTxUrl": "https://stellar.expert/explorer/testnet/tx/01ef0b78b50b046d54a4ace82349c852eb12b5b69622b272f9d8ae8a36f0468b",
+      "deployTxHash": "01ef0b78b50b046d54a4ace82349c852eb12b5b69622b272f9d8ae8a36f0468b",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/contract/CCEFPVZSV7P2UW5U2BP4F4SBAZJJJKVQ6HILA43CJBSJILBTDLVU4N2F"
+    },
+    "yieldAdapter": {
+      "contractId": "CB4W7H2HEU5HLBM4PPWI4DWMKPTBIAPVZTGFYCNPIIJSX3L4H7HFKVVK",
+      "wasmHash": "84203192cae9bb5a901c1333c0ce3bb356c13664c7ca590c00a4187012a633ba",
+      "wasmPath": "contracts/yield_adapter/target/wasm32v1-none/release/yield_adapter.wasm",
+      "uploadTx": "aeb212adbbbd6b160ea4bf1827f5e8efa92628080a30b31453dfb79bcf29d1a0",
+      "uploadTxUrl": "https://stellar.expert/explorer/testnet/tx/aeb212adbbbd6b160ea4bf1827f5e8efa92628080a30b31453dfb79bcf29d1a0",
+      "initTx": "16ca3b0a23c7ce133e9971c45f9d1d47b60f25f1bce1a18090d55417f7d76bd6",
+      "initTxUrl": "https://stellar.expert/explorer/testnet/tx/16ca3b0a23c7ce133e9971c45f9d1d47b60f25f1bce1a18090d55417f7d76bd6",
+      "deployTxHash": "16ca3b0a23c7ce133e9971c45f9d1d47b60f25f1bce1a18090d55417f7d76bd6",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/contract/CB4W7H2HEU5HLBM4PPWI4DWMKPTBIAPVZTGFYCNPIIJSX3L4H7HFKVVK"
+    }
+  },
+  "muxedDemo": {
+    "baseContract": "CDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIC7A",
+    "baseContractId": "CDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIC7A",
+    "subAccountId": 1001,
+    "muxedAddress": "WDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIAAAAAAAAAAD5HWZO"
+  },
+  "transactions": [
+    {
+      "name": "seedDemoFeeds",
+      "label": "Seed healthy SEP-40 dual-oracle feeds ($1.00 / $1.00)",
+      "contract": "oracleGuard",
+      "function": "set_demo_feeds",
+      "hash": "5e234c5b508f8986e8ac59f5fcb2f8f3f71061fbb8fc29ce8255cf15f003ab89",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/5e234c5b508f8986e8ac59f5fcb2f8f3f71061fbb8fc29ce8255cf15f003ab89",
+      "status": "SUCCESS"
+    },
+    {
+      "name": "assignSubAccountOwner",
+      "label": "Assign sub-account #1001 withdrawal owner",
+      "contract": "omnibusVault",
+      "function": "set_sub_account_owner",
+      "hash": "a1621f230ad87947e468a3492c766ac48614799d3a1b0c23687d3fae89d69953",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/a1621f230ad87947e468a3492c766ac48614799d3a1b0c23687d3fae89d69953",
+      "status": "SUCCESS"
+    },
+    {
+      "name": "depositMuxed1001",
+      "label": "Deposit via live CAP-0084 W... MuxedAddress (sub-account #1001)",
+      "contract": "omnibusVault",
+      "function": "deposit_muxed",
+      "hash": "889106d733bbe52a675eb1d69bd759511fada57fd902747cc8e97d77a725308d",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/889106d733bbe52a675eb1d69bd759511fada57fd902747cc8e97d77a725308d",
+      "status": "SUCCESS"
+    },
+    {
+      "name": "sweepToYield",
+      "label": "Sweep idle omnibus liquidity into YieldAdapter",
+      "contract": "omnibusVault",
+      "function": "sweep_to_yield",
+      "hash": "4b65ebba9d136fe79981bb34796c46d2157bf2934d5b7b85fdf5b200a0e08e6c",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/4b65ebba9d136fe79981bb34796c46d2157bf2934d5b7b85fdf5b200a0e08e6c",
+      "status": "SUCCESS"
+    },
+    {
+      "name": "fundYieldReserve",
+      "label": "Fund YieldAdapter reserve for on-chain yield distribution",
+      "contract": "yieldAdapter",
+      "function": "fund_yield_reserve",
+      "hash": "8f69454c9476d843d76ff969e4bfb4b76d6671ff04094c13229cefc7beb053e0",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/8f69454c9476d843d76ff969e4bfb4b76d6671ff04094c13229cefc7beb053e0",
+      "status": "SUCCESS"
+    },
+    {
+      "name": "harvestYield",
+      "label": "Harvest accrued yield into OmnibusVault O(1) share index",
+      "contract": "omnibusVault",
+      "function": "harvest_yield",
+      "hash": "f1fc97c7054013d046e4f2ced428e9db68e38a8c4a029d5a0d0c05053163a9a5",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/f1fc97c7054013d046e4f2ced428e9db68e38a8c4a029d5a0d0c05053163a9a5",
+      "status": "SUCCESS"
+    },
+    {
+      "name": "tripCircuitBreaker",
+      "label": "Trip SEP-40 OracleGuard circuit breaker",
+      "contract": "oracleGuard",
+      "function": "trip_circuit_breaker",
+      "hash": "dbf35487c9b46eaafe7a5ace2ae4912fd33d810bd099e03dd3b60b9b86c9949e",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/dbf35487c9b46eaafe7a5ace2ae4912fd33d810bd099e03dd3b60b9b86c9949e",
+      "status": "SUCCESS"
+    },
+    {
+      "name": "withdrawWhileTripped",
+      "label": "Withdraw from OmnibusVault while circuit breaker is tripped (unconditional exit hatch)",
+      "contract": "omnibusVault",
+      "function": "withdraw",
+      "hash": "174edb014d33196013da4a7abcf78d62b39a6113b566d153071b7ee4fb225115",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/174edb014d33196013da4a7abcf78d62b39a6113b566d153071b7ee4fb225115",
+      "status": "SUCCESS"
+    },
+    {
+      "name": "resetCircuitBreaker",
+      "label": "Reset SEP-40 OracleGuard circuit breaker to healthy",
+      "contract": "oracleGuard",
+      "function": "reset_circuit_breaker",
+      "hash": "3f4808eea234efb535bdf23a9eb247b44f7976dc907ef1db97b82cf83f5ec90c",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/3f4808eea234efb535bdf23a9eb247b44f7976dc907ef1db97b82cf83f5ec90c",
+      "status": "SUCCESS"
+    }
+  ]
+}
