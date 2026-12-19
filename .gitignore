@@ -21,8 +21,11 @@ build/
 !.env.example
 .stellar/
 
-# Local CLI binaries & caches
+# Local CLI binaries, Netlify state & caches
 bin/
+.netlify/
+.playwright-mcp/
+deploy-*.zip
 .cache/
 *.log
 npm-debug.log*

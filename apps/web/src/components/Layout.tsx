@@ -471,12 +471,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
           <p
             className={`m-0 inline-flex items-center gap-1.5 tabular-nums ${
-              apiConnected ? 'text-[#065F46]' : 'text-[#92400E]'
+              apiConnected || testnetLedger !== null ? 'text-[#065F46]' : 'text-[#92400E]'
             }`}
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                apiConnected ? 'bg-[#059669]' : 'bg-[#D97706]'
+                apiConnected || testnetLedger !== null ? 'bg-[#059669]' : 'bg-[#D97706]'
               }`}
               aria-hidden="true"
             />
@@ -487,13 +487,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   ? ` · Testnet ledger #${testnetLedger.toLocaleString('en-US')}`
                   : ''}
               </span>
-            ) : (
+            ) : testnetLedger !== null ? (
               <span>
-                Local sandbox fallback
-                {testnetLedger !== null
-                  ? ` · Testnet ledger #${testnetLedger.toLocaleString('en-US')}`
-                  : ''}
+                Live Soroban Testnet RPC · Ledger #{testnetLedger.toLocaleString('en-US')}
               </span>
+            ) : (
+              <span>Connecting to Stellar Testnet RPC…</span>
             )}
           </p>
         </div>

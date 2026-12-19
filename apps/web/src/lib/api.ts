@@ -1,9 +1,15 @@
 import type { NetworkMode, ProtocolConfig } from '../types/treasury';
 import { DEFAULT_CONTRACT_IDS } from './muxedAddress';
 
-const API_BASE =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ||
-  'http://localhost:4001/api';
+const IS_LOCAL_HOST =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
+const CONFIGURED_API_BASE = (
+  import.meta.env.VITE_API_BASE_URL as string | undefined
+)?.replace(/\/$/, '');
+
+const API_BASE = CONFIGURED_API_BASE || (IS_LOCAL_HOST ? 'http://localhost:4001/api' : '');
 
 const SOROBAN_TESTNET_RPC =
   (import.meta.env.VITE_STELLAR_RPC_URL as string | undefined) ||
@@ -67,6 +73,7 @@ async function fetchJsonWithTimeout<T>(
   options: RequestInit = {},
   timeoutMs = 2400
 ): Promise<T | null> {
+  if (!url || url.startsWith('/')) return null;
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -91,6 +98,9 @@ export const treasuryApi = {
   baseUrl: API_BASE,
 
   async checkHealth(): Promise<ApiHealthResult> {
+    if (!API_BASE) {
+      return { online: false, latencyMs: 0 };
+    }
     const start = performance.now();
     const data = await fetchJsonWithTimeout<Record<string, unknown>>(
       `${API_BASE}/health`,

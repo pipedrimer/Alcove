@@ -152,6 +152,15 @@
       "hash": "3f4808eea234efb535bdf23a9eb247b44f7976dc907ef1db97b82cf83f5ec90c",
       "explorerUrl": "https://stellar.expert/explorer/testnet/tx/3f4808eea234efb535bdf23a9eb247b44f7976dc907ef1db97b82cf83f5ec90c",
       "status": "SUCCESS"
+    },
+    {
+      "name": "browserSignedDeposit100001",
+      "label": "Browser-signed live W... deposit via 1-click Friendbot wallet (5 XLM -> #100001)",
+      "contract": "omnibusVault",
+      "function": "deposit_muxed",
+      "hash": "a2d72d48e9fd298f91b1d07ef2ca88a092bf7c11ef4889e47e881be45d65e28e",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/a2d72d48e9fd298f91b1d07ef2ca88a092bf7c11ef4889e47e881be45d65e28e",
+      "status": "SUCCESS"
     }
   ]
 }
