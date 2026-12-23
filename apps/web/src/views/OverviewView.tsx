@@ -1,344 +1,366 @@
+import type { ReactNode } from 'react';
 import { ActivityList } from '../components/ActivityList';
 import { ViewLink } from '../components/Layout';
-import { Panel, TestnetTag, WAddressTerm } from '../components/ui/Primitives';
-import { formatRelativeTime, formatXlm } from '../lib/format';
+import { WAddressTerm } from '../components/ui/Primitives';
+import { REPO_URL } from '../lib/deployment';
+import { formatXlm } from '../lib/format';
 import { useAlcove } from '../store/alcoveStore';
-import type { NavViewId } from '../types/alcove';
 
-const PRIMARY_LINK =
-  'pressable inline-flex h-11 items-center justify-center rounded-lg bg-[#111111] px-5 text-sm font-medium text-white hover:bg-[#262626]';
-const SECONDARY_LINK =
-  'pressable inline-flex h-11 items-center justify-center rounded-lg border border-[#DCDCD6] bg-white px-5 text-sm font-medium text-[#111111] hover:bg-[#F5F4F0]';
+const HACKS_URL =
+  'https://www.trmlabs.com/resources/blog/a-record-year-for-crypto-hacks-with-nearly-usd-9-billion-stolen';
 
-const STEPS: { title: string; text: string; view: NavViewId; link: string }[] = [
-  {
-    title: 'You add 100',
-    text: 'It goes into an account that your own wallet owns, not to the platform. You can take it back at any time.',
-    view: 'accounts',
-    link: 'Open an account',
-  },
-  {
-    title: 'You order something for 30',
-    text: 'You approve 30 for that order. The platform can see that it is covered. The other 70 stay free to withdraw.',
-    view: 'accounts',
-    link: 'Place an order',
-  },
-  {
-    title: 'The platform delivers and collects',
-    text: 'It can take up to 30, once. If it never collects, the approval ends and the 30 are free again.',
-    view: 'proofs',
-    link: 'See it on Testnet',
-  },
-];
+const TEXT_LINK = 'font-medium text-[#1D4ED8] hover:underline';
 
-const FITS = [
+/** One order, step by step. Each bar shows where the 100 is. */
+const STEPS = [
   {
-    title: 'Stores and marketplaces',
-    text: 'Customers keep a balance with the store, approve the price of an order, and the store collects when it ships.',
+    title: 'Add money',
+    text: 'It goes into an account that your own wallet owns.',
+    free: 100,
+    approved: 0,
+    collected: 0,
   },
   {
-    title: 'Pay-as-you-go services',
-    text: 'For hosting, APIs or AI tools. Credits stay with the customer, who approves a limit. The service collects what was used.',
+    title: 'Approve an order',
+    text: 'The platform sees that 30 is set aside. The rest stays free to withdraw.',
+    free: 70,
+    approved: 30,
+    collected: 0,
   },
   {
-    title: 'Rentals and bookings',
-    text: 'The guest approves a deposit. The host takes what is owed, or lets the approval end.',
-  },
-  {
-    title: 'Delivery and repairs',
-    text: 'The customer approves the estimate. The final bill can be lower, but never higher.',
+    title: 'The platform collects',
+    text: 'Once, and never more than you approved. What it leaves is yours again.',
+    free: 80,
+    approved: 0,
+    collected: 20,
   },
 ];
 
 const COMPARISON = [
   {
     question: 'Where is your money?',
-    usual: "In the platform's own wallets. Your balance is a number on a screen",
-    alcove: 'In a public contract, in an account your wallet owns',
+    usual: 'In their wallets. You see a number on a screen',
+    alcove: 'In an account your wallet owns',
   },
   {
     question: 'Who can move it?',
-    usual: 'The platform, without asking you',
-    alcove: 'Only you. A platform gets only what you approved',
+    usual: 'The platform, without asking',
+    alcove: 'Only you, plus what you approved',
   },
   {
-    question: 'The platform is hacked',
-    usual: 'Your whole balance can be taken',
-    alcove: 'Only orders open at that moment can be collected',
+    question: 'If they are hacked',
+    usual: 'Your whole balance is at risk',
+    alcove: 'Only your open orders are',
   },
   {
-    question: 'The platform freezes or shuts down',
-    usual: 'You wait, and may not get it all back',
+    question: 'If they shut down',
+    usual: 'You wait, and may not get it all',
     alcove: 'You withdraw as usual',
   },
+];
+
+const PLATFORM_REASONS = [
   {
-    question: 'You buy something',
-    usual: 'The platform changes your balance',
-    alcove: 'You approve an amount, it collects up to that',
+    title: 'Easier to trust',
+    text: 'Customers can check for themselves that you cannot touch their balance.',
   },
+  {
+    title: 'Covered before you deliver',
+    text: 'The amount is set aside. The customer cannot withdraw it until the approval ends.',
+  },
+  {
+    title: 'Less for a hacker to take',
+    text: 'You never hold a pot of customer money behind your own keys.',
+  },
+  {
+    title: 'Charge the real cost',
+    text: 'Collect less than the approved amount. The rest goes back by itself.',
+  },
+];
+
+const INTEGRATION = [
+  { step: 'Give each customer an address', call: 'register_sub_account' },
+  { step: 'Ask for approval at checkout', call: 'place_hold' },
+  { step: 'Check that it is covered', call: 'get_holds' },
+  { step: 'Deliver, then collect', call: 'collect_hold' },
 ];
 
 const STELLAR_TECH = [
   {
-    name: 'W... addresses (CAP-0084)',
-    text: 'The account number is part of the address. A payment needs no memo, and no contract has to be deployed for each customer.',
+    name: 'W... addresses',
+    text: 'New in Protocol 30 (CAP-0084). No memo, and no contract per customer.',
   },
   {
     name: 'Soroban smart contract',
-    text: 'One contract holds every balance and enforces the rules: only the owner withdraws, and a platform collects only what was approved.',
+    text: 'Holds the balances and enforces the rules.',
   },
   {
     name: 'Contract authorization',
-    text: "The customer's own Stellar wallet signs each withdrawal and each approval. The contract refuses the call without it.",
+    text: "Every withdrawal and approval needs the customer's own signature.",
   },
 ];
 
-const HACKS_URL =
-  'https://www.trmlabs.com/resources/blog/a-record-year-for-crypto-hacks-with-nearly-usd-9-billion-stolen';
-const SYNAPSE_URL =
-  'https://www.nbcnews.com/business/consumer/-no-money-thousands-americans-see-savings-vanish-synapse-fintech-crisi-rcna181419';
-
-function Stat({ label, value, note }: { label: string; value: string; note: string }) {
+function Section({
+  id,
+  title,
+  lead,
+  children,
+}: {
+  id: string;
+  title: string;
+  lead?: ReactNode;
+  children: ReactNode;
+}) {
   return (
-    <div className="p-4 sm:p-5">
-      <dt className="text-xs font-medium text-[#5C5C58]">{label}</dt>
-      <dd className="mt-1.5 text-xl font-semibold tabular-nums text-[#111111]">{value}</dd>
-      <dd className="mt-1 text-xs text-[#6B6B66]">{note}</dd>
+    <section id={id} aria-labelledby={`${id}-title`} className="scroll-mt-24">
+      <h2 id={`${id}-title`} className="font-editorial text-4xl sm:text-5xl">
+        {title}
+      </h2>
+      {lead && (
+        <p className="mt-4 max-w-2xl text-base leading-relaxed text-[#5C5C58] sm:text-lg">{lead}</p>
+      )}
+      <div className="mt-10">{children}</div>
+    </section>
+  );
+}
+
+function StepBar({ free, approved, collected }: { free: number; approved: number; collected: number }) {
+  const parts = [
+    { label: 'yours', value: free, className: 'bg-[#065F46] text-white' },
+    { label: 'approved', value: approved, className: 'bg-[#FDE68A] text-[#78350F]' },
+    { label: 'collected', value: collected, className: 'bg-[#DCDCD6] text-[#111111]' },
+  ].filter((part) => part.value > 0);
+  return (
+    <div className="flex h-16 gap-1">
+      {parts.map((part) => (
+        <div
+          key={part.label}
+          style={{ flexGrow: part.value, flexBasis: 0 }}
+          className={`flex min-w-[4.75rem] flex-col justify-center rounded-lg px-3 ${part.className}`}
+        >
+          <span className="text-lg leading-tight font-semibold tabular-nums">{part.value}</span>
+          <span className="text-xs leading-tight">{part.label}</span>
+        </div>
+      ))}
     </div>
   );
 }
 
-export function OverviewView() {
+function LiveLine() {
   const { live, refreshLive } = useAlcove();
-  const { metrics } = live;
-  const pending = live.status === 'error' ? 'Unavailable' : 'Loading…';
-
+  if (live.status === 'error' && !live.metrics) {
+    return (
+      <>
+        Stellar Testnet could not be read.{' '}
+        <button
+          type="button"
+          onClick={() => void refreshLive()}
+          className="font-medium text-[#1D4ED8] underline cursor-pointer"
+        >
+          Try again
+        </button>
+      </>
+    );
+  }
+  if (!live.metrics) return <>Reading Stellar Testnet…</>;
+  const { totalXlm, fundedAccounts } = live.metrics;
   return (
-    <div className="space-y-14">
-      <section className="grid gap-8 lg:grid-cols-12 lg:items-center">
-        <div className="lg:col-span-7">
-          <h1 className="font-editorial text-[2.4rem] text-[#111111] sm:text-[3.4rem]">
-            Use a platform without handing it your money.
-          </h1>
-          <p className="mt-4 max-w-xl text-base leading-relaxed text-[#5C5C58]">
-            When you add money to a platform, it often goes into the platform&apos;s own wallets. The
-            balance you see is just a number on a screen. If the platform is hacked, misuses the
-            money or shuts down, your balance can go with it.
-          </p>
-          <p className="mt-3 max-w-xl text-base leading-relaxed text-[#111111]">
-            With Alcove, your balance on the platform stays yours. Only you can withdraw it. When you
-            buy something, you approve that amount, and it is all the platform can collect. The
-            platform knows the order is covered before it delivers.
-          </p>
-          <div className="mt-6 flex flex-wrap gap-3">
-            <ViewLink view="accounts" className={PRIMARY_LINK}>
-              Try it with test money
-            </ViewLink>
-            <ViewLink view="proofs" className={SECONDARY_LINK}>
-              Check the proofs
-            </ViewLink>
-          </div>
-        </div>
+    <>
+      Live on Stellar Testnet: {formatXlm(totalXlm)} of test money in {fundedAccounts} customer{' '}
+      {fundedAccounts === 1 ? 'account' : 'accounts'}
+    </>
+  );
+}
 
-        <Panel elevated className="lg:col-span-5">
-          <div className="p-5 sm:p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-xs font-medium text-[#5C5C58]">Customer balances</h2>
-              <TestnetTag />
-            </div>
-            <p className="mt-2 text-3xl font-semibold tracking-tight tabular-nums break-words sm:text-4xl">
-              {metrics ? formatXlm(metrics.totalXlm) : pending}
-            </p>
-            <p className="mt-2 text-xs text-[#6B6B66]" aria-live="polite">
-              {live.status === 'error' ? (
-                <>
-                  Stellar Testnet could not be read.{' '}
-                  <button
-                    type="button"
-                    onClick={() => void refreshLive()}
-                    className="font-medium text-[#1D4ED8] underline cursor-pointer"
-                  >
-                    Try again
-                  </button>
-                  {live.updatedAt &&
-                    ` Last read ${formatRelativeTime(new Date(live.updatedAt).toISOString())}.`}
-                </>
-              ) : (
-                'Read from the contract. Testnet XLM has no money value.'
-              )}
-            </p>
-          </div>
-          <dl className="grid grid-cols-2 divide-x divide-[#E6E5DF] border-t border-[#E6E5DF]">
-            <Stat
-              label="Held by the contract"
-              value={metrics ? formatXlm(metrics.tokenXlm) : pending}
-              note="Never less than the balances"
-            />
-            <Stat
-              label="Funded accounts"
-              value={metrics ? String(metrics.fundedAccounts) : pending}
-              note="Each has one owner"
-            />
-          </dl>
-        </Panel>
+export function OverviewView() {
+  return (
+    <div className="space-y-24 pb-8 sm:space-y-36 sm:pb-16">
+      <section className="pt-8 sm:pt-20">
+        <h1 className="font-editorial max-w-4xl text-[2.9rem] text-[#111111] sm:text-[5rem]">
+          Use a platform without handing it your money.
+        </h1>
+        <p className="mt-6 max-w-2xl text-lg leading-relaxed text-[#5C5C58] sm:text-xl">
+          Often, the balance you see on a platform is just a number on a screen. With Alcove, the
+          money stays in an account only you can withdraw from, and the platform can collect only
+          what you approve.
+        </p>
+        <div className="mt-9 flex flex-wrap gap-3">
+          <ViewLink
+            view="accounts"
+            className="pressable inline-flex h-12 items-center justify-center rounded-lg bg-[#111111] px-6 text-[15px] font-medium text-white hover:bg-[#262626]"
+          >
+            Try it with test money
+          </ViewLink>
+          <a
+            href="#platforms"
+            className="pressable inline-flex h-12 items-center justify-center rounded-lg border border-[#DCDCD6] bg-white px-6 text-[15px] font-medium text-[#111111] hover:bg-[#F5F4F0]"
+          >
+            For platforms
+          </a>
+        </div>
+        <p className="mt-9 flex items-baseline gap-2.5 text-sm text-[#5C5C58]" aria-live="polite">
+          <span
+            className="h-2 w-2 shrink-0 -translate-y-px rounded-full bg-[#059669]"
+            aria-hidden="true"
+          />
+          <span>
+            <LiveLine />
+          </span>
+        </p>
       </section>
 
-      <section aria-labelledby="how-it-works">
-        <h2 id="how-it-works" className="font-editorial text-3xl">
-          How it works
-        </h2>
-        <ol className="mt-5 grid gap-4 md:grid-cols-3">
+      <Section
+        id="why"
+        title="A balance on a screen can disappear"
+        lead={
+          <>
+            2026 is the worst year on record for crypto hacks. Almost $9 billion was stolen, including
+            from DeFi projects such as KelpDAO and Drift.{' '}
+            <a href={HACKS_URL} target="_blank" rel="noopener noreferrer" className={TEXT_LINK}>
+              TRM Labs ↗
+            </a>
+          </>
+        }
+      >
+        <table className="block w-full text-left text-[15px] md:table">
+          <thead className="hidden text-sm text-[#5C5C58] md:table-header-group">
+            <tr className="border-b border-[#111111]">
+              <td className="w-[28%] py-3" />
+              <th scope="col" className="w-[38%] py-3 pr-8 font-medium">
+                Balance held by the platform
+              </th>
+              <th scope="col" className="py-3 font-semibold text-[#111111]">
+                With Alcove
+              </th>
+            </tr>
+          </thead>
+          <tbody className="block divide-y divide-[#E6E5DF] border-t border-[#111111] md:table-row-group md:border-t-0">
+            {COMPARISON.map((row) => (
+              <tr key={row.question} className="block py-5 md:table-row">
+                <th scope="row" className="block font-semibold md:table-cell md:py-5 md:pr-8">
+                  {row.question}
+                </th>
+                <td className="mt-1.5 block text-[#5C5C58] md:table-cell md:py-5 md:pr-8">
+                  <span className="md:hidden">Usually: </span>
+                  {row.usual}
+                </td>
+                <td className="mt-1 block font-medium text-[#065F46] md:table-cell md:py-5">
+                  <span className="md:hidden">Alcove: </span>
+                  {row.alcove}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Section>
+
+      <Section
+        id="how-it-works"
+        title="How it works"
+        lead="Say you add 100 and order something for up to 30. It works like the hold a hotel puts on your card."
+      >
+        <ol className="grid gap-12 md:grid-cols-3 md:gap-10">
           {STEPS.map((step, i) => (
-            <li key={step.title} className="rounded-xl border border-[#E6E5DF] bg-white p-5">
-              <h3 className="text-[15px] font-semibold">
+            <li key={step.title}>
+              <StepBar free={step.free} approved={step.approved} collected={step.collected} />
+              <h3 className="mt-5 text-lg font-semibold">
                 {i + 1}. {step.title}
               </h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#5C5C58]">{step.text}</p>
-              <ViewLink
-                view={step.view}
-                className="mt-3 inline-block text-sm font-medium text-[#1D4ED8] hover:underline"
-              >
-                {step.link}
-              </ViewLink>
+              <p className="mt-1.5 text-[15px] leading-relaxed text-[#5C5C58]">{step.text}</p>
             </li>
           ))}
         </ol>
-      </section>
+      </Section>
 
-      <section aria-labelledby="stellar">
-        <h2 id="stellar" className="font-editorial text-3xl">
-          Built on Stellar
+      <section
+        id="platforms"
+        aria-labelledby="platforms-title"
+        className="-mx-4 scroll-mt-20 bg-[#111111] px-6 py-16 text-white sm:mx-0 sm:rounded-3xl sm:px-14 sm:py-20"
+      >
+        <h2 id="platforms-title" className="text-sm font-medium text-[#A7F3D0]">
+          For platforms
         </h2>
-        <p className="mt-4 max-w-3xl text-base leading-relaxed text-[#111111]">
-          Protocol 30&apos;s new <WAddressTerm /> addresses give every customer their own deposit
-          address inside one smart contract, and that contract lets only the customer&apos;s own
-          wallet withdraw.
+        <p className="font-editorial mt-4 max-w-3xl text-4xl sm:text-5xl">
+          Let customers add money without having to trust you with it.
         </p>
-        <dl className="mt-6 grid gap-x-8 gap-y-6 md:grid-cols-3">
-          {STELLAR_TECH.map((tech) => (
-            <div key={tech.name} className="border-t border-[#111111] pt-3">
-              <dt className="text-[15px] font-semibold">{tech.name}</dt>
-              <dd className="mt-1.5 text-sm leading-relaxed text-[#5C5C58]">{tech.text}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
+        <p className="mt-5 max-w-2xl text-base leading-relaxed text-[#C9C9C3] sm:text-lg">
+          For stores, pay-as-you-go services, bookings and repairs. It helps most if you are new and
+          still have to earn trust.
+        </p>
 
-      <section aria-labelledby="difference">
-        <h2 id="difference" className="font-editorial text-3xl">
-          What changes for you
-        </h2>
-        <Panel className="mt-5 overflow-hidden">
-          <table className="block w-full text-left text-sm md:table">
-            <thead className="hidden border-b border-[#E6E5DF] text-xs text-[#5C5C58] md:table-header-group">
-              <tr>
-                <td className="w-[28%] px-5 py-3" />
-                <th scope="col" className="w-[36%] px-5 py-3 font-medium">
-                  Balance held by the platform
-                </th>
-                <th scope="col" className="px-5 py-3 font-semibold text-[#111111]">
-                  With Alcove
-                </th>
-              </tr>
-            </thead>
-            <tbody className="block divide-y divide-[#F0EFEA] md:table-row-group">
-              {COMPARISON.map((row) => (
-                <tr key={row.question} className="block px-5 py-4 md:table-row md:px-0 md:py-0">
-                  <th scope="row" className="block font-semibold md:table-cell md:px-5 md:py-3.5">
-                    {row.question}
-                  </th>
-                  <td className="mt-1.5 block text-[#5C5C58] md:table-cell md:px-5 md:py-3.5">
-                    <span className="md:hidden">Usually: </span>
-                    {row.usual}
-                  </td>
-                  <td className="mt-1 block font-medium text-[#065F46] md:table-cell md:px-5 md:py-3.5">
-                    <span className="md:hidden">With Alcove: </span>
-                    {row.alcove}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Panel>
-        <p className="mt-3 max-w-3xl text-sm leading-relaxed text-[#5C5C58]">
-          2026 is the worst year on record for crypto hacks. Almost $9 billion was stolen, in nearly
-          three times as many hacks as in 2025. Attackers who got hold of keys and internal systems
-          took the most, including from the DeFi projects KelpDAO and Drift.{' '}
-          <a
-            href={HACKS_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium text-[#1D4ED8] hover:underline"
-          >
-            TRM Labs ↗
-          </a>{' '}
-          With Alcove, a platform has no key that can empty your balance.
-        </p>
-        <p className="mt-3 max-w-3xl text-sm leading-relaxed text-[#5C5C58]">
-          A platform can also just fail. In 2024 the fintech company Synapse went bankrupt, and more than 100,000 people were locked
-          out of their money.{' '}
-          <a
-            href={SYNAPSE_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium text-[#1D4ED8] hover:underline"
-          >
-            NBC News ↗
-          </a>
-        </p>
-      </section>
-
-      <section aria-labelledby="fits">
-        <h2 id="fits" className="font-editorial text-3xl">
-          Where it fits
-        </h2>
-        <ul className="mt-5 grid gap-x-8 gap-y-6 sm:grid-cols-2 lg:grid-cols-4">
-          {FITS.map((fit) => (
-            <li key={fit.title} className="border-t border-[#111111] pt-3">
-              <h3 className="text-[15px] font-semibold">{fit.title}</h3>
-              <p className="mt-1.5 text-sm leading-relaxed text-[#5C5C58]">{fit.text}</p>
+        <ul className="mt-14 grid gap-x-14 gap-y-10 sm:grid-cols-2">
+          {PLATFORM_REASONS.map((reason) => (
+            <li key={reason.title}>
+              <h3 className="text-lg font-semibold">{reason.title}</h3>
+              <p className="mt-1.5 max-w-sm text-[15px] leading-relaxed text-[#C9C9C3]">
+                {reason.text}
+              </p>
             </li>
           ))}
         </ul>
-        <p className="mt-6 max-w-3xl text-sm leading-relaxed text-[#5C5C58]">
-          It does not fit a platform that has to move your balance without asking, such as an
-          exchange that trades from one shared wallet.
-        </p>
-      </section>
 
-      <section aria-labelledby="why" className="grid gap-6 md:grid-cols-2">
-        <h2 id="why" className="font-editorial text-3xl md:col-span-2">
-          Why it works
-        </h2>
-        <div>
-          <h3 className="text-[15px] font-semibold">Your wallet is the only key</h3>
-          <p className="mt-1.5 text-sm leading-relaxed text-[#5C5C58]">
-            The platform has no way to withdraw your balance, and neither do we. Withdrawals keep
-            working even while new deposits are paused.{' '}
-            <ViewLink view="proofs" className="font-medium text-[#1D4ED8] hover:underline">
-              What you still have to trust
-            </ViewLink>
-          </p>
-        </div>
-        <div>
-          <h3 className="text-[15px] font-semibold">Paying works like a hotel card hold</h3>
-          <p className="mt-1.5 text-sm leading-relaxed text-[#5C5C58]">
-            A hotel blocks an amount on your card and charges what you owe. This is the same idea for
-            a balance you own. Delivering is still the platform&apos;s job, and the contract does not
-            check it.
+        <div className="mt-16 border-t border-[#3A3A38] pt-10">
+          <h3 className="text-lg font-semibold">What you add to your site</h3>
+          <ol className="mt-7 grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
+            {INTEGRATION.map((item, i) => (
+              <li key={item.call}>
+                <p className="text-[15px] leading-snug font-medium">
+                  {i + 1}. {item.step}
+                </p>
+                <code className="mt-2 block font-mono text-xs text-[#A7F3D0]">{item.call}</code>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-10 max-w-2xl text-sm leading-relaxed text-[#C9C9C3]">
+            There is no ready-made kit yet, so your developers call the contract directly.{' '}
+            <a
+              href={`${REPO_URL}#for-platforms`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-white underline underline-offset-4"
+            >
+              Read how to integrate ↗
+            </a>
           </p>
         </div>
       </section>
 
-      <section>
-        <Panel className="min-w-0 p-5 sm:p-6">
-          <h2 className="text-base font-semibold">Recent transactions</h2>
-          <p className="mt-0.5 mb-3 text-xs text-[#6B6B66]">
-            Confirmed on Stellar Testnet. Every link opens the transaction.
-          </p>
-          <ActivityList />
-        </Panel>
-      </section>
+      <Section
+        id="stellar"
+        title="Built on Stellar"
+        lead={
+          <>
+            Protocol 30&apos;s new <WAddressTerm /> addresses give every customer their own deposit
+            address inside one smart contract, and that contract lets only the customer&apos;s own
+            wallet withdraw.
+          </>
+        }
+      >
+        <dl className="grid gap-10 md:grid-cols-3">
+          {STELLAR_TECH.map((tech) => (
+            <div key={tech.name} className="border-t border-[#111111] pt-4">
+              <dt className="text-lg font-semibold">{tech.name}</dt>
+              <dd className="mt-1.5 text-[15px] leading-relaxed text-[#5C5C58]">{tech.text}</dd>
+            </div>
+          ))}
+        </dl>
+      </Section>
+
+      <Section
+        id="activity"
+        title="Check it yourself"
+        lead={
+          <>
+            Every transaction links to a public explorer. You can also{' '}
+            <ViewLink view="proofs" className={TEXT_LINK}>
+              try to take a customer&apos;s money
+            </ViewLink>{' '}
+            and read what you still have to trust.
+          </>
+        }
+      >
+        <ActivityList limit={4} />
+      </Section>
     </div>
   );
 }

@@ -104,6 +104,8 @@ export function AccountsView() {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<'newest' | 'balance' | 'name'>('newest');
   const [selected, setSelected] = useState<string | null>(null);
+  /** Search and sorting only help once there is a list to go through. */
+  const manyAccounts = accounts.length > 3;
   const closeDrawer = useCallback(() => setSelected(null), []);
 
   const rows = useMemo<Row[]>(
@@ -145,23 +147,28 @@ export function AccountsView() {
       <CreateForm onCreated={setSelected} />
 
       <Panel className="overflow-hidden">
-        <div className="flex flex-col gap-3 border-b border-[#E6E5DF] p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative w-full sm:max-w-xs">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B6B66]"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              aria-label="Search accounts"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search name or number"
-              className={`${INPUT_CLASS} !pl-9`}
-            />
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E6E5DF] p-4">
+          {manyAccounts ? (
+            <div className="relative w-full sm:max-w-xs">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B6B66]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                aria-label="Search accounts"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search name or number"
+                className={`${INPUT_CLASS} !pl-9`}
+              />
+            </div>
+          ) : (
+            <h2 className="text-base font-semibold">Accounts</h2>
+          )}
           <div className="flex items-center gap-2">
             <select
+              hidden={!manyAccounts}
               aria-label="Sort accounts"
               value={sort}
               onChange={(e) => setSort(e.target.value as typeof sort)}

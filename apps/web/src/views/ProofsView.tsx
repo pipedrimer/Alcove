@@ -225,9 +225,41 @@ function Snippets() {
   );
 }
 
+const TRUST = [
+  {
+    title: 'The platform, to deliver',
+    text: 'It can collect what you approved, once, before the approval ends. The contract does not check delivery and there is no dispute process.',
+  },
+  {
+    title: 'Your own approval',
+    text: 'You cannot cancel it early. It ends when the platform collects or cancels, or at the time you set, at most 30 days away.',
+  },
+  {
+    title: 'The page you sign on',
+    text: 'A hacked website could ask you to sign something wrong, so check what your wallet shows.',
+  },
+  {
+    title: 'Our service, for ordinary transfers only',
+    text: 'It reports which account a transfer was for. A wrong report or a stolen service key could credit a new transfer to the wrong account. Money already in an account is not affected, and deposits made on this site do not use it.',
+  },
+  {
+    title: 'Our admin, for two things',
+    text: "It can pause new deposits and replace that service's key. It cannot stop withdrawals.",
+  },
+  {
+    title: "The contract's code",
+    text: 'All balances sit in one contract, so a bug could affect everyone. It has tests but no outside security audit. Use test money only.',
+  },
+];
+
+const SHOWN_AT_FIRST = 5;
+
 export function ProofsView() {
+  const [showAll, setShowAll] = useState(false);
+  const transactions = showAll ? PROOF_TRANSACTIONS : PROOF_TRANSACTIONS.slice(0, SHOWN_AT_FIRST);
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-12 pb-8 sm:space-y-16 sm:pt-4">
       <PageHeader title="Proofs">
         The contract and its recorded transactions, each with a link to a public explorer so you can
         check them without trusting this site.
@@ -276,7 +308,7 @@ export function ProofsView() {
           customer&apos;s.
         </p>
         <ol className="mt-2 divide-y divide-[#F0EFEA]">
-          {PROOF_TRANSACTIONS.map((tx, i) => (
+          {transactions.map((tx, i) => (
             <li
               key={tx.hash}
               className="grid grid-cols-[1.5rem_1fr] gap-x-3 py-3.5 md:grid-cols-[1.5rem_1fr_auto]"
@@ -293,44 +325,36 @@ export function ProofsView() {
             </li>
           ))}
         </ol>
+        {!showAll && (
+          <Button className="mt-4" onClick={() => setShowAll(true)}>
+            Show all {PROOF_TRANSACTIONS.length} transactions
+          </Button>
+        )}
       </Panel>
 
-      <Panel className="p-5 sm:p-6">
-        <h2 className="text-base font-semibold">What you still have to trust</h2>
-        <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-[#5C5C58]">
-          <li>
-            The platform, to deliver. It can collect an amount you approved, up to that amount, once,
-            before the approval ends. The contract does not check delivery and there is no dispute
-            process.
-          </li>
-          <li>
-            Your own choice, once you approve. You cannot cancel an approval early. It ends when the
-            platform collects or cancels it, or at the time you set, at most 30 days away.
-          </li>
-          <li>
-            The page you sign on. A hacked website could ask you to sign something wrong, so check
-            what your wallet shows.
-          </li>
-          <li>
-            Our service, for ordinary transfers only. It reports which account such a transfer was
-            for. The vault never credits more than it received, but it cannot check the report
-            itself, so a wrong report or a stolen service key could credit a new transfer to the wrong
-            account. Money already in an account is not affected, and deposits made on this site do
-            not use the service.
-          </li>
-          <li>
-            Our admin, for two things: it can pause new deposits and replace that service&apos;s key.
-            It cannot stop withdrawals.
-          </li>
-          <li>
-            The contract&apos;s code. All balances sit in one contract, so a bug in it could affect
-            everyone. It has tests but no outside security audit. Use test money only.
-          </li>
-        </ul>
-      </Panel>
+      <section aria-labelledby="trust">
+        <h2 id="trust" className="font-editorial text-3xl sm:text-4xl">
+          What you still have to trust
+        </h2>
+        <dl className="mt-8 grid gap-x-12 gap-y-8 md:grid-cols-2">
+          {TRUST.map((item) => (
+            <div key={item.title} className="border-t border-[#DCDCD6] pt-4">
+              <dt className="text-[15px] font-semibold">{item.title}</dt>
+              <dd className="mt-1.5 text-sm leading-relaxed text-[#5C5C58]">{item.text}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
 
-      <AddressInspector />
-      <Snippets />
+      <details className="group">
+        <summary className="cursor-pointer rounded-lg py-2 text-base font-semibold">
+          For developers: look inside an address, and check it from your computer
+        </summary>
+        <div className="mt-5 space-y-8">
+          <AddressInspector />
+          <Snippets />
+        </div>
+      </details>
     </div>
   );
 }

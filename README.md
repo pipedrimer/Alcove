@@ -24,7 +24,7 @@ You add 100 and place an order for 30:
 
 Alcove is a working prototype on **Stellar Testnet**. It uses test money, has not had an outside security audit, and must not be used with real money.
 
-**[Live demo](https://usealcove.netlify.app)** · **[Check it yourself](#check-it-yourself)** · **[How to run](#how-to-run)** · **[For the judges](#for-the-judges)** · **[Stellar technology](#what-it-uses-from-stellar)** · **[Testnet proofs](#live-on-stellar-testnet)** · **[What is not finished](#what-is-not-finished)** · **[What you have to trust](#what-you-have-to-trust)**
+**[Live demo](https://usealcove.netlify.app)** · **[For platforms](#for-platforms)** · **[Check it yourself](#check-it-yourself)** · **[How to run](#how-to-run)** · **[For the judges](#for-the-judges)** · **[Stellar technology](#what-it-uses-from-stellar)** · **[Testnet proofs](#live-on-stellar-testnet)** · **[What is not finished](#what-is-not-finished)** · **[What you have to trust](#what-you-have-to-trust)**
 
 ---
 
@@ -37,9 +37,37 @@ Platforms where customers keep a balance and spend from it:
 - **Rentals and bookings.** The guest approves a deposit. The host takes what is owed, or lets the approval end.
 - **Delivery and repairs.** The customer approves the estimate. The final bill can be lower, but never higher.
 
-The customer can add money without giving up control of it. The platform doesn't have to hold customers' balances, and still knows that an order is covered before it delivers.
-
 **It does not fit** a platform that has to move customers' money without asking, such as an exchange that trades from one shared wallet.
+
+---
+
+## For platforms
+
+**Let customers add money without having to trust you with it.** The platform is the one that integrates Alcove. The customer only needs a Stellar wallet.
+
+Why you would want it:
+
+- **Easier to trust.** Customers can check for themselves that you cannot touch their balance. This helps most if you are new and still have to earn trust.
+- **Covered before you deliver.** The order amount is set aside, and the customer cannot withdraw it until the approval ends.
+- **Less for a hacker to take.** You never hold a pot of customer money behind your own keys.
+- **Charge the real cost.** You can collect less than the approved amount. The rest goes back by itself.
+- **Simple deposits.** Each customer has their own address, with no memo and no contract to deploy for each one.
+
+Why you might not: you cannot lend out or earn on customers' balances, and customers need a wallet and must approve each order.
+
+**What you add to your site:**
+
+| Step | Contract call | Who signs |
+|---|---|---|
+| 1. Give each customer a `W...` address, and let them claim it | `register_sub_account(owner, muxed_id)` | Customer |
+| 2. At checkout, ask them to approve the amount | `place_hold(muxed_id, owner, platform, order_id, amount, expires_at)` | Customer |
+| 3. Before you deliver, check that it is covered | `get_holds(muxed_id)` | Nobody, it is a free read |
+| 4. After you deliver, collect the cost | `collect_hold(platform, muxed_id, order_id, amount, recipient)` | You |
+| Or cancel the order | `release_hold(platform, muxed_id, order_id)` | You |
+
+Any Stellar address can be the platform in a hold, so you can use the shared vault or deploy your own. Even as the admin of your own vault, you could not withdraw a customer's money. There is no ready-made kit yet. The website's own calls are in [`sorobanTestnet.ts`](apps/web/src/lib/sorobanTestnet.ts) and are a working example.
+
+We have not tested these reasons with real platforms yet.
 
 ---
 
@@ -136,7 +164,7 @@ On Windows without the MSVC linker, use `cargo +stable-x86_64-pc-windows-gnu tes
 |---|---|
 | **Working product (30)** | One contract on Testnet and [13 recorded transactions](#live-on-stellar-testnet). Anyone can claim, deposit, order, collect and withdraw from the browser. The site has no sample data or simulation mode. |
 | **Innovation (25)** | Card-style holds on a balance the customer still owns, for many customers in one vault, using the [contract addresses that Protocol 30 introduced](#what-it-uses-from-stellar). [What is and isn't new](#questions-people-ask). |
-| **Market fit (25)** | [Who it is for](#who-it-is-for), and who it is not for. |
+| **Market fit (25)** | [Who it is for](#who-it-is-for), who it is not for, and [why a platform would integrate it](#for-platforms). |
 | **Code quality (20)** | A 20 KB contract with 20 tests. One of them runs 3,000 random actions and checks that no money appears or disappears. An on-chain verifier, and plain lists of [what is not finished](#what-is-not-finished) and [what you have to trust](#what-you-have-to-trust). |
 
 ---

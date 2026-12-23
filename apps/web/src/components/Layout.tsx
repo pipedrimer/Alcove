@@ -1,6 +1,6 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import type { NavViewId } from '../types/alcove';
-import { explorerContractUrl, VAULT_ID } from '../lib/deployment';
+import { explorerContractUrl, REPO_URL, VAULT_ID } from '../lib/deployment';
 import { formatAddress, formatXlm } from '../lib/format';
 import { pathForView, ROUTES } from '../store/routes';
 import { useAlcove } from '../store/alcoveStore';
@@ -333,6 +333,15 @@ export function Layout({ children }: { children: ReactNode }) {
               className="font-mono text-[#1D4ED8] hover:underline"
             >
               {formatAddress(VAULT_ID, 4, 4)} ↗
+            </a>
+            {' · '}
+            <a
+              href={REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[#1D4ED8] hover:underline"
+            >
+              Source code ↗
             </a>
           </p>
           <p className="tabular-nums">
