@@ -9,7 +9,7 @@ export interface RouteInfo {
 }
 
 export const ROUTES: RouteInfo[] = [
-  { id: 'overview', path: '/', label: 'Overview', title: 'MuxSweep: know which customer paid you' },
+  { id: 'overview', path: '/', label: 'Overview', title: 'MuxSweep: balances only your customers can withdraw' },
   { id: 'factory', path: '/accounts', label: 'Accounts', title: 'Accounts | MuxSweep' },
   { id: 'cctp', path: '/bridge', label: 'Bridge', title: 'Bridge simulation | MuxSweep' },
   { id: 'yield', path: '/yield', label: 'Yield', title: 'Yield | MuxSweep' },

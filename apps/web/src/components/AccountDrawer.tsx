@@ -188,8 +188,8 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
         <div className="space-y-3 rounded-xl border border-[#DCDCD6] p-4">
           <p className="text-sm font-semibold">Claim this address before you share it</p>
           <p className="text-sm leading-relaxed text-[#5C5C58]">
-            Once your wallet is the owner, payments from anyone go to your account. Without a claim,
-            the first wallet that pays becomes the owner instead.
+            Once your wallet is the owner, anyone can pay in but only you can withdraw. Without a
+            claim, the first wallet that pays becomes the owner instead.
           </p>
           <Button
             variant="primary"
@@ -204,8 +204,8 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
       )}
       {paysOther ? (
         <p className="text-sm leading-relaxed text-[#5C5C58]">
-          Another wallet owns this account. You can pay into it like a customer would, but only the
-          owner can withdraw, so you will not get the money back.
+          Another wallet owns this account. You can pay into it, but only the owner can withdraw, so
+          you will not get the money back.
         </p>
       ) : (
         <ActionTabs action={action} onChange={setAction} />

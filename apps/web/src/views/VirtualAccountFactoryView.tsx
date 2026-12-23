@@ -75,7 +75,7 @@ function CreateForm({ onCreated }: { onCreated: (muxId: string) => void }) {
               maxLength={60}
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder="For example: Invoice 204"
+              placeholder="For example: My savings"
               className={INPUT_CLASS}
             />
           )}
@@ -179,9 +179,9 @@ export function VirtualAccountFactoryView() {
       <PageHeader title="Accounts" mode={networkMode}>
         {isTestnet ? (
           <>
-            Create a <WAddressTerm /> address for each customer or invoice. Claim it, then share it:
-            payments to it are credited to your account. Creating one is free because nothing is
-            sent to the network until you claim it or someone pays.
+            Create a <WAddressTerm /> address and claim it, like a platform&apos;s customer would. From
+            then on anyone can pay in, but only your wallet can withdraw. Creating one is free
+            because nothing is sent to the network until you claim it or someone pays.
           </>
         ) : (
           'Sample customers with sample balances. Deposit, withdraw and watch the shares change.'

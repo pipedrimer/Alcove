@@ -6,11 +6,11 @@
 [![verifier](https://img.shields.io/badge/on--chain%20checks-26%2F26-065f46)](#check-it-yourself)
 [![rust-tests](https://img.shields.io/badge/contract%20tests-38%2F38-065f46)](#how-to-run)
 
-**Know which customer paid you on Stellar.**
+**Your platform holds customers' money. Why should they have to trust you with it? MuxSweep gives each customer a balance that only they can withdraw, without a separate contract for each one.**
 
-**The problem.** A business that takes payments has to match each one to a customer. With one shared address, that depends on every customer adding the right memo. With a separate contract for each customer, the business has to deploy and maintain every one. Either way, the money usually sits idle until someone moves it.
+**The problem.** Marketplaces, savings apps and payout services often keep every customer's balance in a wallet the company controls. Whoever controls that wallet can spend, lose or freeze the money. A separate smart contract for each customer would fix that, but each one has to be deployed and maintained.
 
-**The answer.** MuxSweep gives every customer their own `W...` address into one shared vault. The account number is part of the address, so there is no memo to forget. Each payment is credited to the right account, the balance earns interest from a lending pool, and only the account's owner can withdraw it.
+**The answer.** MuxSweep is one shared vault contract. Each customer has a numbered account in it, with their own `W...` address, and the contract accepts a withdrawal only with that customer's signature. Neither the platform nor our team can sign for them. The balance earns interest from a lending pool while it waits.
 
 MuxSweep is a **Stellar Testnet prototype**. It holds Testnet XLM, has not had an outside security audit, and must not be used with real money. The [What is real and what is simulated](#what-is-real-and-what-is-simulated) section says exactly which parts work today.
 
@@ -20,22 +20,26 @@ MuxSweep is a **Stellar Testnet prototype**. It holds Testnet XLM, has not had a
 
 ## Who it is for
 
-- **Businesses that send invoices:** one address per invoice or customer, so payments match themselves.
-- **Payment platforms and marketplaces:** many sellers or buyers in one contract, each with their own balance.
-- **Apps and AI agents that hold many small balances:** separate accounts without separate contracts.
+- **Marketplaces** that hold sellers' earnings until they cash out.
+- **Savings and wallet apps** that hold a balance for each user.
+- **Payout services** that pay many people who withdraw when they want.
 
-Stellar already has numbered `M...` addresses for ordinary accounts. MuxSweep is for teams that want a **smart contract** to hold the money, so that rules such as "only the owner can withdraw" and lending are enforced by code instead of by the company's own books. Contracts could not have numbered addresses before CAP-0084, which arrived with Protocol 30.
+We think these platforms have this problem, but we have not interviewed any or run a pilot yet.
+
+**Why not `M...` addresses?** Stellar already has numbered `M...` addresses for ordinary accounts, and they are a good way to see who paid. They do not change who controls the money: the account's owner still holds all of it. MuxSweep needs a contract to hold the money, and contracts had no numbered addresses until CAP-0084, which arrived with Protocol 30.
 
 ---
 
 ## What it does
 
 1. **Creates an address per customer.** The address is computed in the browser. There is no contract to deploy and no fee.
-2. **Lets the business claim it first.** `register_sub_account` makes the business the owner before anyone pays. Without a claim, the first wallet that pays becomes the owner. Claiming, or a first payment, writes one small storage record.
-3. **Accepts ordinary payments.** A customer can send XLM to the `W...` address with a normal token transfer and never call the vault. A scheduled service finds the transfer and credits it, normally within 5 minutes. Deposits made through the vault are credited at once.
+2. **Makes the customer the owner.** The customer claims the account with their own wallet (`register_sub_account`). Ownership is permanent. Without a claim, the first wallet that pays in becomes the owner, so a platform must not pay into an account before its customer has claimed it. Claiming, or a first payment, writes one small storage record.
+3. **Accepts payments from anyone.** Any wallet can send XLM to the `W...` address with a normal token transfer and never call the vault. A scheduled service finds the transfer and credits it, normally within 5 minutes. Deposits made through the vault are credited at once.
 4. **Lends idle money.** When money comes in, the vault keeps 10% as cash and lends the rest to a Blend v2 pool on Testnet, if the safety check passes. Withdrawals use the cash first. The interest comes from borrowers in that pool.
 5. **Credits interest with one update.** `harvest_yield` raises one share price for the whole vault. It never loops over accounts, so its work does not grow with the number of customers.
 6. **Keeps withdrawals with the owner.** Only the owner's signature can move money out of an account. A pause or a failed safety check does not stop withdrawals.
+
+There is no kit for platforms yet, such as an invite link that lets a customer claim an account. On the demo site you play the customer: you create an account, claim it and use it from one browser.
 
 ---
 
@@ -108,9 +112,9 @@ The two scheduled functions need `GUARDIAN_SECRET_KEY` on the host. Without it t
 
 | Judged on | Where to look |
 |---|---|
-| **Working product (30)** | Three contracts on Testnet and a full recorded loop: deposit, claim, ordinary payment, credit, interest, price attack, withdrawal during the attack ([proofs](#live-on-stellar-testnet)). Anyone can claim, deposit and withdraw from the browser. |
-| **Innovation (25)** | Customer addresses from CAP-0084 combined with interest from Blend in one vault, where a customer's payment can never make them the owner of an address the business has claimed. |
-| **Market fit (25)** | [Who it is for](#who-it-is-for). We have not run user interviews or a pilot yet. |
+| **Working product (30)** | Three contracts on Testnet and a full recorded loop: deposit, claim, payment from another wallet, credit, interest, price attack, withdrawal during the attack ([proofs](#live-on-stellar-testnet)). Anyone can claim, deposit and withdraw from the browser. |
+| **Innovation (25)** | Balances that belong to each customer and still earn interest from Blend, in one vault behind CAP-0084 addresses. Using `W...` addresses for deposits is not unique to MuxSweep. |
+| **Market fit (25)** | [Who it is for](#who-it-is-for), including what we have not tested with users. |
 | **Code quality (20)** | 38 contract tests, an API check script, an on-chain verifier, and written lists of [what is simulated](#what-is-real-and-what-is-simulated) and [what you have to trust](#what-you-have-to-trust). |
 
 ---
@@ -129,17 +133,17 @@ Account #1001 in the vault: `WCYPDX5XOYMJIMK5MQJUCF774BRQ7YC53X7YIMPGVGBAJ7SEHTV
 
 ### The recorded loop
 
-The deploy script sent these transactions with the team's Testnet keys, which play the depositor, the business, the paying customer and the operator. The price spike in step 8 was written by the team to test the safety check.
+The deploy script sent these transactions with the team's Testnet keys, which play the depositor, the account owner, the other wallet and the operator. The price spike in step 8 was written by the team to test the safety check.
 
 | # | What happened | Ledger | Transaction |
 |:-:|---|:-:|---|
 | 1 | The yield contract was connected to Blend's Testnet pool. | 6404540 | [`fd235986…`](https://stellar.expert/explorer/testnet/tx/fd235986cda640dd766698a78b3cb8a7c49b66ca5f3ffbd0e0783f095982fede) |
 | 2 | The team added 1 XLM to cover rounding when money comes back from Blend. | 6404546 | [`37a86f17…`](https://stellar.expert/explorer/testnet/tx/37a86f17a91114abc35649a8dc6d831aebe22a797e2d4bcf6e2e0073783f2b9d) |
 | 3 | The depositor sent 100 XLM to the `W...` address of #1001 and became its owner. The vault lent 90 XLM to Blend. | 6404549 | [`fade4f8c…`](https://stellar.expert/explorer/testnet/tx/fade4f8c041b7dd4d8378960789cd5eb3f4c6e854e1ca217b9d576a77caf855d) |
-| 4 | **The business claimed #2001 before anyone paid it.** | 6404552 | [`a8902a74…`](https://stellar.expert/explorer/testnet/tx/a8902a748843e7120e0a59968650e65ab3f9d3070dd6c836698841fed503ec9d) |
-| 5 | **A customer sent 20 XLM to #2001 with an ordinary transfer.** The vault was not called. | 6404555 | [`125af518…`](https://stellar.expert/explorer/testnet/tx/125af51820397d02487dd3efae523e81d2e399f3f22b2d2cdb65d4a0a04e8b07) |
-| 6 | The operator reported that transfer, and the vault credited it to the business. | 6404558 | [`9af7d5b7…`](https://stellar.expert/explorer/testnet/tx/9af7d5b7d56bc2e270529d63e0dde289f0a0ec94bb7760a932e9d3a5f2aaa743) |
-| 7 | A harvest credited 0.0001191 XLM of interest from Blend, earned in about a minute. | 6404561 | [`01c22de1…`](https://stellar.expert/explorer/testnet/tx/01c22de11b923ff9f067e27772d1bdb1ba946bf21ab0bc05a9b01c5f95824e48) |
+| 4 | **The owner claimed #2001 before anyone paid into it.** | 6404552 | [`a8902a74…`](https://stellar.expert/explorer/testnet/tx/a8902a748843e7120e0a59968650e65ab3f9d3070dd6c836698841fed503ec9d) |
+| 5 | **Another wallet sent 20 XLM to #2001 with an ordinary transfer.** It did not call the vault and got no control over the money. | 6404555 | [`125af518…`](https://stellar.expert/explorer/testnet/tx/125af51820397d02487dd3efae523e81d2e399f3f22b2d2cdb65d4a0a04e8b07) |
+| 6 | The operator reported that transfer, and the vault credited it to the owner's account. | 6404558 | [`9af7d5b7…`](https://stellar.expert/explorer/testnet/tx/9af7d5b7d56bc2e270529d63e0dde289f0a0ec94bb7760a932e9d3a5f2aaa743) |
+| 7 | A harvest credited 0.0001191 XLM of interest from Blend, earned in the 15 seconds since the previous transaction, which had also harvested. | 6404561 | [`01c22de1…`](https://stellar.expert/explorer/testnet/tx/01c22de11b923ff9f067e27772d1bdb1ba946bf21ab0bc05a9b01c5f95824e48) |
 | 8 | Test prices were written: $1.184 on one feed, $1.000 on the other. | 6404564 | [`9972e54e…`](https://stellar.expert/explorer/testnet/tx/9972e54ee7f004db18803f7a002068f21df4e6f58dd0fc55c06dc67be07f53ce) |
 | 9 | `check_safety` found the difference and stopped sweeps with reason `DIVERGE`. | 6404567 | [`08f49e59…`](https://stellar.expert/explorer/testnet/tx/08f49e590400ea774b5a00e8cff5dc76187f717de7d52f4c6923febb82604048) |
 | 10 | **The owner withdrew 25 XLM while sweeps were stopped.** No admin signed. | 6404570 | [`7313415e…`](https://stellar.expert/explorer/testnet/tx/7313415e968fe2826922dd29f987fdadb76949f60b308d7bb9cbe366d73d75fb) |
@@ -155,11 +159,11 @@ The deploy script sent these transactions with the team's Testnet keys, which pl
 | Crediting ordinary transfers | **Live on Testnet**, by a [scheduled function](apps/web/netlify/functions/credit-transfers.mts) that runs every 5 minutes. Transfers below 0.01 XLM are ignored |
 | Yield | **Live on Testnet.** Real interest from a Blend v2 test pool. The rate comes from test borrowers. It was about 230% a year when we measured it on December 23, 2026, which says nothing about returns with real money |
 | Safety check and its limits | **Live on Testnet.** The prices are copied in by the team's keeper, not read on-chain (see below) |
-| USDC bridge (Circle CCTP) | **Simulated.** No USDC is burned or minted. The Bridge page builds the message in Circle's documented format, but a real transfer would not be credited yet: Circle's forwarder does not pass on the account number, and this vault holds XLM |
+| USDC bridge (Circle CCTP) | **Simulated.** No USDC is burned or minted. The Bridge page builds the message in Circle's documented format, but a real transfer would not be credited yet: Circle's forwarder takes `G...`, `M...` and `C...` recipients, not `W...`, and this vault holds XLM |
 | Several dollar tokens (USDC, YLDS, USDT0, MGUSD) | **Simulated**, with sample rates |
 | Backend API in `apps/api` | **Simulated** accounts, balances and prices. The website does not use it |
 
-**The two prices.** A second scheduled function ([`oracle-keeper.mts`](apps/web/netlify/functions/oracle-keeper.mts)) runs every 30 minutes. It copies the USDC price from Reflector's Testnet contract and from Bitstamp's public ticker, each with its own timestamp, into `OracleGuard`, and then harvests the interest. If either price source fails, it writes nothing. After 60 minutes without an update the prices count as too old and sweeps stop.
+**The two prices.** A second scheduled function ([`oracle-keeper.mts`](apps/web/netlify/functions/oracle-keeper.mts)) runs every 30 minutes. It copies the USDC price from Reflector's Testnet contract and from Bitstamp's public ticker, each with its own timestamp, into `OracleGuard`, and then harvests the interest. If either price source fails, it writes nothing and does not harvest. After 60 minutes without an update the prices count as too old and sweeps stop.
 
 ---
 
@@ -188,12 +192,13 @@ Before money leaves the vault to be lent, `OracleGuard` compares two USDC prices
 
 ## What you have to trust
 
-The contracts give the team **no** way to withdraw a customer's money, change who owns an account, or replace the safety and yield contracts. These points remain:
+The contracts give the team **no** way to withdraw a credited balance, change who owns an account, or replace the vault, safety or yield contract. These points remain:
 
 - **The operator.** An ordinary transfer does not call the vault, so a team service reports which account it was for and who sent it. The vault refuses the same report twice and never credits more than it received, but it cannot check the report itself, so a dishonest operator could name the wrong account. Every report is a public event with the hash of the original transaction. Deposits made through the vault do not need the operator.
-- **The admin** can pause deposits, sweeps and harvests, but not withdrawals. It can also change the sweep threshold, the operator and the bridge contract.
-- **The keeper** writes the prices that the safety check compares.
+- **The admin** can pause deposits, sweeps and harvests, but not withdrawals. It can also change the operator, the bridge contract and how much of the vault is kept as cash. While nothing is lent out, it can switch lending off.
+- **The keeper** writes the prices that the safety check compares, and its key can stop or restart sweeps and change the check's settings.
 - **Blend.** Lent money carries the risk of the pool. If the pool is short of cash, withdrawals beyond the liquid part have to wait. If it loses money, the vault does not share the loss out: those who withdraw first are paid first.
+- **The customer's own wallet.** Ownership cannot be changed, so nobody can help if a customer loses their key.
 - **The code** has our own tests but no outside audit.
 
 ---
@@ -202,17 +207,17 @@ The contracts give the team **no** way to withdraw a customer's money, change wh
 
 ```mermaid
 flowchart LR
-    U["Customer"] -->|"deposit or ordinary transfer to W... address"| V["OmnibusVault"]
+    U["Anyone paying in"] -->|"deposit or ordinary transfer to W... address"| V["OmnibusVault"]
     S["Operator service"] -->|"credits ordinary transfers"| V
     V -->|"sweep above 10% liquid"| Y["YieldAdapter"]
     Y <-->|"lends, collects interest"| P["Blend Testnet pool"]
     Y -->|"harvest raises the share price"| V
     O["OracleGuard"] -->|"allows or stops sweeps"| V
-    V -->|"withdraw, signed by the owner"| B["Account owner"]
+    V -->|"withdraw, signed by the owner"| B["Customer who owns the account"]
     K["Keeper: Reflector + Bitstamp prices"] --> O
 ```
 
-**Accounting.** Each account holds shares of the vault. The share price is an `i128` with 18 decimals, and multiplications use a 256-bit intermediate value so they cannot overflow midway. Interest is harvested before every credit, so a new deposit gets no share of what was earned before it. CAP-0084 does not allow a `W...` address as a storage key, so accounts are stored under their number: `SubAccount(u64)`.
+**Accounting.** Each account holds shares of the vault. The share price is an `i128` with 18 decimals, and multiplications use a 256-bit intermediate value so they cannot overflow midway. Once the vault holds about 1 XLM or more, interest is harvested before every credit, so a new deposit gets no share of what was earned before it. CAP-0084 does not allow a `W...` address as a storage key, so accounts are stored under their number: `SubAccount(u64)`.
 
 **Address layout.** A `W...` address is 43 bytes, written as 69 Base32 characters:
 
@@ -240,6 +245,7 @@ flowchart LR
 
 | Area | Today | Needed |
 |---|---|---|
+| **Platform tools** | None; the demo site plays the customer | Invite links or an SDK so that a platform's customers can claim accounts |
 | **Asset** | Testnet XLM | A USDC vault, with a Blend pool chosen for its collateral and cash |
 | **Lending risk** | One pool, no loss sharing | Checks on the pool itself, a limit per pool, and a fair way to share a loss |
 | **Prices** | Copied in by the team's keeper | `OracleGuard` reading two independent on-chain feeds. It needs a separate asset setting per feed |

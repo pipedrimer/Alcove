@@ -25,20 +25,20 @@ const SECONDARY_LINK =
 
 const STEPS: { title: string; text: string; view: NavViewId; link: string }[] = [
   {
-    title: 'Give each customer an address',
-    text: 'Create one per customer or invoice and claim it with your wallet. No contract is deployed.',
+    title: 'Each customer owns an account',
+    text: 'The customer claims an address with their own wallet. No contract is deployed for them.',
     view: 'factory',
     link: 'Create one',
   },
   {
-    title: 'Get paid',
-    text: 'The account number is inside the address, so each payment is credited to the right customer.',
+    title: 'Anyone can pay in',
+    text: 'The account number is inside the address, so a payment needs no memo. Paying in gives no control.',
     view: 'factory',
     link: 'Open accounts',
   },
   {
-    title: 'Earn until you withdraw',
-    text: 'Money that is not kept as cash is lent to a Blend test pool. Only the account owner can withdraw.',
+    title: 'It earns until they withdraw',
+    text: 'Money that is not kept as cash is lent to a Blend test pool. Only the customer can withdraw.',
     view: 'yield',
     link: 'See the yield',
   },
@@ -94,18 +94,17 @@ export function OverviewView() {
     <div className="space-y-12">
       <section className="grid gap-8 lg:grid-cols-12 lg:items-center">
         <div className="lg:col-span-7">
-          <h1 className="font-editorial text-[2.6rem] text-[#111111] sm:text-6xl">
-            Know which customer paid you.
+          <h1 className="font-editorial text-[2.4rem] text-[#111111] sm:text-[3.4rem]">
+            Your platform holds customers&apos; money. Why should they have to trust you with it?
           </h1>
           <p className="mt-4 max-w-xl text-base leading-relaxed text-[#5C5C58]">
-            When customers all pay one shared address, you depend on each of them adding the right
-            memo. A separate contract per customer avoids that, but you have to deploy and maintain
-            every one.
+            When a platform keeps every balance in its own wallet, whoever controls that wallet can
+            spend, lose or freeze the money. Customers only have the platform&apos;s word.
           </p>
           <p className="mt-3 max-w-xl text-base leading-relaxed text-[#111111]">
-            MuxSweep gives every customer their own <WAddressTerm /> address into one shared vault.
-            Each payment is credited to the right account, and the balance earns interest until you
-            withdraw it.
+            MuxSweep gives each customer a balance that only they can withdraw, without a separate
+            contract for each one. Each has their own <WAddressTerm /> address into one shared vault,
+            and the money earns interest while it waits.
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <ViewLink view="factory" className={PRIMARY_LINK}>
@@ -304,6 +303,17 @@ export function OverviewView() {
           Why MuxSweep
         </h2>
         <div>
+          <h3 className="text-[15px] font-semibold">Only the owner can withdraw</h3>
+          <p className="mt-1.5 text-sm leading-relaxed text-[#5C5C58]">
+            Neither the platform nor our team has a key that can take a customer&apos;s balance, and
+            pausing the vault does not stop withdrawals. The lending pool is still a risk: if it runs
+            short of cash, a withdrawal may have to wait.{' '}
+            <ViewLink view="inspector" className="font-medium text-[#1D4ED8] hover:underline">
+              What you still have to trust
+            </ViewLink>
+          </p>
+        </div>
+        <div>
           <h3 className="text-[15px] font-semibold">No contract per customer</h3>
           <p className="mt-1.5 text-sm leading-relaxed text-[#5C5C58]">
             Deploying a vault for each customer costs fees and storage rent. Here a customer is one
@@ -315,14 +325,6 @@ export function OverviewView() {
           <p className="mt-1.5 text-sm leading-relaxed text-[#5C5C58]">
             Yield raises one share price. The contract never loops over accounts, so a harvest costs
             the same for ten customers or ten thousand.
-          </p>
-        </div>
-        <div>
-          <h3 className="text-[15px] font-semibold">Only the owner can withdraw</h3>
-          <p className="mt-1.5 text-sm leading-relaxed text-[#5C5C58]">
-            The team has no key that can take your money. Pausing the vault or a failed safety check
-            does not block you either. What remains is the risk of the lending pool: if it runs short
-            of cash, a withdrawal may have to wait.
           </p>
         </div>
       </section>

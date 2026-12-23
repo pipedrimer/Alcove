@@ -17,7 +17,7 @@
  *       - Set healthy SEP-40 demo feeds on `oracle_guard`
  *       - Deposit into `omnibus_vault` via CAP-0084 `W...` MuxedAddress (the depositor
  *         becomes the account owner; the vault auto-sweeps 90% into `yield_adapter`)
- *       - Claim an invoice account, pay it with a plain transfer, credit that transfer
+ *       - Claim an account, pay it from another wallet with a plain transfer, credit that transfer
  *       - Harvest the interest earned in the Blend pool
  *       - Feed diverging prices so `oracle_guard.check_safety` trips by itself
  *       - Withdraw while tripped, signed by the depositor, then restore & reset the guard
@@ -60,8 +60,8 @@ const BLEND_TESTNET_V2_POOL = 'CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KH
 const REFLECTOR_EXTERNAL_ORACLE = 'CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63';
 const REFLECTOR_STELLAR_DEX_ORACLE = 'CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQXOQHRGHK4D6HLP';
 
-/** Account used to show the invoice flow: claimed first, then paid by someone else. */
-const INVOICE_ACCOUNT_ID = '2001';
+/** Account used to show ownership: claimed first, then paid by someone else. */
+const CLAIMED_ACCOUNT_ID = '2001';
 
 // ============================================================================
 // Pure-Node SEP-23 / CAP-0084 StrKey & Ed25519 Keypair Utilities
@@ -964,19 +964,19 @@ async function main() {
       });
     }
 
-    // 7c. Invoice flow: a business claims an account, then someone else pays it with a plain
+    // 7c. Ownership flow: the owner claims an account, then someone else pays it with a plain
     //     token transfer to the W... address, which the operator credits.
-    const invoiceAddress = encodeMuxedContractAddress(vaultDeploy.contractId, INVOICE_ACCOUNT_ID);
+    const claimedAddress = encodeMuxedContractAddress(vaultDeploy.contractId, CLAIMED_ACCOUNT_ID);
     const claimRes = await invokeContract(cli.bin, {
       contractId: vaultDeploy.contractId,
       fn: 'register_sub_account',
-      fnArgs: ['--owner', depositor.publicKey, '--muxed_id', INVOICE_ACCOUNT_ID],
+      fnArgs: ['--owner', depositor.publicKey, '--muxed_id', CLAIMED_ACCOUNT_ID],
       signer: depositor,
-      label: `Business claims invoice account #${INVOICE_ACCOUNT_ID}`,
+      label: `Owner claims account #${CLAIMED_ACCOUNT_ID}`,
     });
     recordTx(transactions, {
       step: 'claim_account',
-      label: `Business claims invoice account #${INVOICE_ACCOUNT_ID} before anyone pays`,
+      label: `Owner claims account #${CLAIMED_ACCOUNT_ID} before anyone pays`,
       contract: 'omnibusVault',
       fn: 'register_sub_account',
       txHash: claimRes.txHash,
@@ -987,13 +987,13 @@ async function main() {
     const payRes = await invokeContract(cli.bin, {
       contractId: opts.asset,
       fn: 'transfer',
-      fnArgs: ['--from', deployer.publicKey, '--to', invoiceAddress, '--amount', '200000000'],
+      fnArgs: ['--from', deployer.publicKey, '--to', claimedAddress, '--amount', '200000000'],
       signer: deployer,
-      label: 'Payer sends 20 XLM to the invoice W... address with a plain transfer',
+      label: 'Another wallet sends 20 XLM to the W... address with a plain transfer',
     });
     recordTx(transactions, {
       step: 'plain_transfer',
-      label: `Payer sends 20 XLM to the W... address of #${INVOICE_ACCOUNT_ID} with a plain transfer`,
+      label: `Another wallet sends 20 XLM to the W... address of #${CLAIMED_ACCOUNT_ID} with a plain transfer`,
       contract: 'xlmSac',
       fn: 'transfer',
       txHash: payRes.txHash,
@@ -1006,7 +1006,7 @@ async function main() {
       contractId: vaultDeploy.contractId,
       fn: 'credit_transfer',
       fnArgs: [
-        '--muxed_id', INVOICE_ACCOUNT_ID,
+        '--muxed_id', CLAIMED_ACCOUNT_ID,
         '--sender', deployer.publicKey,
         '--amount', '200000000',
         '--tx_hash', payRes.txHash,
@@ -1017,7 +1017,7 @@ async function main() {
     });
     recordTx(transactions, {
       step: 'credit_transfer',
-      label: `Operator credits the plain transfer to #${INVOICE_ACCOUNT_ID}`,
+      label: `Operator credits the plain transfer to #${CLAIMED_ACCOUNT_ID}`,
       contract: 'omnibusVault',
       fn: 'credit_transfer',
       txHash: creditRes.txHash,

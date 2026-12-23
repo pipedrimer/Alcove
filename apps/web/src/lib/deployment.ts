@@ -64,20 +64,20 @@ const PROOF_COPY: Record<
   },
   claim_account: {
     type: 'claim',
-    title: 'Business claimed account #2001 before any payment',
-    result: 'It signed for the address first, so whoever pays it does not become the owner.',
+    title: 'The owner claimed account #2001 before any payment',
+    result: 'The owner signed first, so whoever pays in later gets no control over the money.',
     muxId: '2001',
   },
   plain_transfer: {
     type: 'transfer',
-    title: 'Customer paid #2001 with an ordinary XLM transfer',
-    result: 'The customer sent 20 XLM to the W... address and never called the vault.',
+    title: 'Another wallet paid #2001 with an ordinary XLM transfer',
+    result: 'It sent 20 XLM to the W... address and never called the vault.',
     muxId: '2001',
   },
   credit_transfer: {
     type: 'deposit',
     title: 'The payment was credited to #2001',
-    result: 'The operator reported the transfer. The vault added it to the account the business owns.',
+    result: "The operator reported the transfer. The vault added it to the owner's account.",
     muxId: '2001',
   },
   harvest_yield: {

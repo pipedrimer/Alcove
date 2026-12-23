@@ -189,7 +189,7 @@
     },
     {
       "name": "claim_account",
-      "label": "Business claims invoice account #2001 before anyone pays",
+      "label": "Owner claims account #2001 before anyone pays",
       "contract": "omnibusVault",
       "function": "register_sub_account",
       "hash": "a8902a748843e7120e0a59968650e65ab3f9d3070dd6c836698841fed503ec9d",
@@ -201,7 +201,7 @@
     },
     {
       "name": "plain_transfer",
-      "label": "Payer sends 20 XLM to the W... address of #2001 with a plain transfer",
+      "label": "Another wallet sends 20 XLM to the W... address of #2001 with a plain transfer",
       "contract": "xlmSac",
       "function": "transfer",
       "hash": "125af51820397d02487dd3efae523e81d2e399f3f22b2d2cdb65d4a0a04e8b07",
