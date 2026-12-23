@@ -4,7 +4,7 @@ extern crate std;
 
 use soroban_sdk::{
     contract, contractimpl, contracttype, symbol_short,
-    testutils::{Address as _, MuxedAddress as _},
+    testutils::{storage::Instance as _, Address as _, MuxedAddress as _},
     token::{Client as TokenClient, StellarAssetClient},
     Address, BytesN, Env, MuxedAddress,
 };
@@ -292,8 +292,7 @@ fn test_cap0084_muxed_w_address_routing_and_o1_yield_across_12_sub_accounts() {
     total_deposited += 2_000 * USDC;
 
     // Verify 13 active sub-accounts (1001..=1012 + 0)
-    let active = fx.vault.get_active_sub_accounts();
-    assert_eq!(active.len(), 13);
+    assert_eq!(fx.vault.get_vault_metrics().active_sub_accounts_count, 13);
 
     // Verify 90% swept to yield_adapter, 10% idle buffer retained
     let metrics = fx.vault.get_vault_metrics();
@@ -515,7 +514,7 @@ fn test_oracle_circuit_breaker_halts_sweep_while_keeping_withdraw_open() {
     assert!(burned > 0);
     assert_eq!(fx.token.balance(&recipient), 32_000 * USDC);
     assert_eq!(fx.vault.get_sub_account_value(&sub_id), 0);
-    assert_eq!(fx.vault.get_active_sub_accounts().len(), 0);
+    assert_eq!(fx.vault.get_vault_metrics().active_sub_accounts_count, 0);
 
     // 4. When oracle recovers, sweep_to_yield resumes cleanly!
     fx.oracle.set_safe(&true);
@@ -560,7 +559,7 @@ fn test_withdraw_authorization_and_admin_emergency_controls() {
         Err(Ok(Error::InvalidConfig))
     );
 
-    // Deposit into unassigned sub-account 555
+    // First deposit into unowned sub-account 555 makes the depositor its owner
     fx.token_admin.mint(&owner, &(10_000 * USDC));
     fx.vault.deposit_for_id(&owner, &555, &(10_000 * USDC));
 
@@ -571,15 +570,8 @@ fn test_withdraw_authorization_and_admin_emergency_controls() {
         Err(Ok(Error::Unauthorized))
     );
 
-    // Even depositor cannot withdraw until admin assigns sub-account owner
-    assert_eq!(
-        fx.vault
-            .try_withdraw(&555, &recipient, &(1_000 * USDC), &owner),
-        Err(Ok(Error::Unauthorized))
-    );
-
-    // Assign owner
-    fx.vault.set_sub_account_owner(&555, &owner);
+    // No admin step is needed before the depositor can withdraw
+    assert_eq!(fx.vault.get_sub_account(&555).owner, Some(owner.clone()));
 
     // Emergency pause blocks deposits, sweeps, and harvests...
     fx.vault.set_paused(&true);
@@ -637,4 +629,145 @@ fn test_256bit_mul_div_overflow_safety() {
     let ceil_v = mul_div_ceil(a_odd, b, d).unwrap();
     assert_eq!(floor_v, 5 * RAY);
     assert_eq!(ceil_v, 5 * RAY + 1);
+}
+
+// =============================================================================
+// Test 7: Depositors Own Their Accounts Without Any Admin Step
+// =============================================================================
+
+#[test]
+fn test_first_depositor_can_withdraw_without_admin() {
+    let fx = setup_fixture();
+    let alice = Address::generate(&fx.env);
+    let bob = Address::generate(&fx.env);
+    fx.token_admin.mint(&alice, &(1_000 * USDC));
+    fx.token_admin.mint(&bob, &(1_000 * USDC));
+
+    let w_addr = MuxedAddress::new(fx.vault_id.clone(), 42);
+    fx.vault.deposit_muxed(&alice, &w_addr, &(1_000 * USDC));
+
+    // A later payer tops the account up but does not take it over
+    fx.vault.deposit_muxed(&bob, &w_addr, &(500 * USDC));
+    assert_eq!(fx.vault.get_sub_account(&42).owner, Some(alice.clone()));
+    assert_eq!(
+        fx.vault.try_withdraw(&42, &bob, &(1 * USDC), &bob),
+        Err(Ok(Error::Unauthorized))
+    );
+
+    fx.vault.withdraw(&42, &alice, &(1_500 * USDC), &alice);
+    assert_eq!(fx.token.balance(&alice), 1_500 * USDC);
+
+    // Ownership survives a full exit, so the ID cannot be taken over afterwards
+    fx.vault.deposit_muxed(&bob, &w_addr, &(100 * USDC));
+    assert_eq!(fx.vault.get_sub_account(&42).owner, Some(alice));
+}
+
+#[test]
+fn test_registering_an_id_protects_it_from_other_payers() {
+    let fx = setup_fixture();
+    let owner = Address::generate(&fx.env);
+    let payer = Address::generate(&fx.env);
+    fx.token_admin.mint(&payer, &(100 * USDC));
+
+    fx.vault.register_sub_account(&owner, &77);
+    assert_eq!(
+        fx.vault.try_register_sub_account(&payer, &77),
+        Err(Ok(Error::SubAccountTaken))
+    );
+
+    fx.vault.deposit_for_id(&payer, &77, &(100 * USDC));
+    assert_eq!(
+        fx.vault.try_withdraw(&77, &payer, &(1 * USDC), &payer),
+        Err(Ok(Error::Unauthorized))
+    );
+    fx.vault.withdraw(&77, &owner, &(100 * USDC), &owner);
+    assert_eq!(fx.token.balance(&owner), 100 * USDC);
+}
+
+#[test]
+fn test_funded_unowned_accounts_and_shared_id_zero_cannot_be_seized() {
+    let fx = setup_fixture();
+    let forwarder = Address::generate(&fx.env);
+    let attacker = Address::generate(&fx.env);
+    fx.token_admin.mint(&forwarder, &(1_000 * USDC));
+    fx.token_admin.mint(&attacker, &(10 * USDC));
+
+    // Bridged funds land in an account nobody owns yet
+    fx.vault.set_cctp_forwarder(&Some(forwarder.clone()));
+    let evm_sender = BytesN::from_array(&fx.env, &[0xCD; 32]);
+    fx.vault
+        .on_cctp_receive(&forwarder, &6, &evm_sender, &900, &(1_000 * USDC));
+    assert_eq!(fx.vault.get_sub_account(&900).owner, None);
+
+    // Neither a dust deposit nor registration may take it over
+    fx.vault.deposit_for_id(&attacker, &900, &1);
+    assert_eq!(fx.vault.get_sub_account(&900).owner, None);
+    assert_eq!(
+        fx.vault.try_register_sub_account(&attacker, &900),
+        Err(Ok(Error::SubAccountTaken))
+    );
+    assert_eq!(
+        fx.vault.try_withdraw(&900, &attacker, &1, &attacker),
+        Err(Ok(Error::Unauthorized))
+    );
+
+    // ID 0 collects plain `C...` deposits from everyone, so nobody may own it
+    fx.vault.deposit_for_id(&attacker, &0, &(1 * USDC));
+    assert_eq!(fx.vault.get_sub_account(&0).owner, None);
+    assert_eq!(
+        fx.vault.try_register_sub_account(&attacker, &0),
+        Err(Ok(Error::InvalidMuxedTarget))
+    );
+}
+
+// =============================================================================
+// Test 8: Exits Survive a Broken Oracle Contract
+// =============================================================================
+
+#[test]
+fn test_withdraw_and_deposit_survive_a_failing_oracle_contract() {
+    let fx = setup_fixture();
+    let alice = Address::generate(&fx.env);
+    fx.token_admin.mint(&alice, &(1_000 * USDC));
+    fx.vault.deposit_for_id(&alice, &5, &(600 * USDC));
+
+    // The token contract has no `is_safe`, so every guard call now fails
+    fx.vault.update_oracle_guard(&fx.token_id);
+    assert!(!fx.vault.get_vault_metrics().oracle_healthy);
+    assert_eq!(
+        fx.vault.try_sweep_to_yield(),
+        Err(Ok(Error::OracleCircuitBreakerTripped))
+    );
+
+    fx.vault.deposit_for_id(&alice, &5, &(400 * USDC));
+    fx.vault.withdraw(&5, &alice, &(1_000 * USDC), &alice);
+    assert_eq!(fx.token.balance(&alice), 1_000 * USDC);
+}
+
+// =============================================================================
+// Test 9: Funded Accounts Are Not Capped by One Ledger Entry
+// =============================================================================
+
+#[test]
+fn test_vault_state_does_not_grow_with_the_number_of_accounts() {
+    let fx = setup_fixture();
+    let alice = Address::generate(&fx.env);
+    fx.token_admin.mint(&alice, &(1_000 * USDC));
+
+    let first_id = u64::MAX - 299;
+    for i in 0..300u64 {
+        fx.vault.deposit_for_id(&alice, &(first_id + i), &USDC);
+    }
+    assert_eq!(fx.vault.get_vault_metrics().active_sub_accounts_count, 300);
+
+    // Topping up does not double count; a full exit is counted once
+    fx.vault.deposit_for_id(&alice, &first_id, &USDC);
+    assert_eq!(fx.vault.get_vault_metrics().active_sub_accounts_count, 300);
+    fx.vault.withdraw(&first_id, &alice, &(2 * USDC), &alice);
+    assert_eq!(fx.vault.get_vault_metrics().active_sub_accounts_count, 299);
+
+    // Config and VaultState are the only instance entries, whatever the account count
+    fx.env.as_contract(&fx.vault_id, || {
+        assert_eq!(fx.env.storage().instance().all().len(), 2);
+    });
 }

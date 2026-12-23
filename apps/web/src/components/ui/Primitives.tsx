@@ -1,5 +1,64 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
-import type { ToastItem } from '../../types/treasury';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import qrcode from 'qrcode-generator';
+import type { NetworkMode, ToastItem } from '../../types/treasury';
+import { DEMO_W_ADDRESS, explorerTxUrl } from '../../lib/deployment';
+
+/* ── Dialog behaviour shared by Modal and Drawer ──────────────────────────── */
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Moves focus in, keeps Tab inside, closes on Escape, locks scrolling, returns focus on close. */
+function useDialog(open: boolean, onClose: () => void) {
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    surfaceRef.current?.focus();
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onCloseRef.current();
+        return;
+      }
+      const surface = surfaceRef.current;
+      if (e.key !== 'Tab' || !surface) return;
+      const items = Array.from(surface.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+        (el) => el.getClientRects().length > 0
+      );
+      if (items.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      const outside = !surface.contains(active);
+      if (e.shiftKey && (active === first || active === surface || outside)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || outside)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = previousOverflow;
+      previousFocus?.focus();
+    };
+  }, [open]);
+
+  return surfaceRef;
+}
 
 /* ── Minimal Uniform-Stroke Inline Icons ──────────────────────────────────── */
 
@@ -103,7 +162,7 @@ const BADGE_STYLES: Record<BadgeTone, string> = {
 };
 
 const BADGE_DOT_COLORS: Record<BadgeTone, string> = {
-  neutral: 'bg-[#8A8A84]',
+  neutral: 'bg-[#6B6B66]',
   cyan: 'bg-[#2563EB]',
   gold: 'bg-[#D97706]',
   emerald: 'bg-[#059669]',
@@ -265,7 +324,7 @@ export function CopyChip({
         {copied ? (
           <CheckGlyph className="h-3 w-3 shrink-0 text-[#065F46]" />
         ) : (
-          <CopyGlyph className="h-3 w-3 shrink-0 text-[#8A8A84] group-hover:text-[#111111]" />
+          <CopyGlyph className="h-3 w-3 shrink-0 text-[#6B6B66] group-hover:text-[#111111]" />
         )}
       </button>
       {isTruncated && tipRect && (
@@ -291,11 +350,8 @@ export function CopyChip({
 
 /* ── WAddressTerm (Inline W... badge with full live 69-char example on hover) */
 
-const LIVE_W_EXAMPLE =
-  'WDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIAAAAAAAAAAD5HWZO';
-
 export function WAddressTerm({
-  example = LIVE_W_EXAMPLE,
+  example = DEMO_W_ADDRESS,
   className = '',
 }: {
   example?: string;
@@ -331,8 +387,7 @@ export function WAddressTerm({
       onMouseLeave={() => setTipRect(null)}
       onFocus={openTip}
       onBlur={() => setTipRect(null)}
-      title={`CAP-0084 Muxed Contract Address (69 chars). Example: ${example}`}
-      className={`inline-flex cursor-help items-center rounded border border-[#DCDCD6] bg-[#ECEBE5] px-1.5 py-0.5 font-mono text-[12px] text-[#111111] underline decoration-dotted decoration-[#8A8A84] underline-offset-2 ${className}`}
+      className={`inline-flex cursor-help items-center rounded border border-[#DCDCD6] bg-[#ECEBE5] px-1.5 py-0.5 font-mono text-[12px] text-[#111111] underline decoration-dotted decoration-[#6B6B66] underline-offset-2 ${className}`}
     >
       W...
       {tipRect && (
@@ -347,11 +402,11 @@ export function WAddressTerm({
           className="pointer-events-none z-[9999] w-[340px] max-w-[calc(100vw-2rem)] rounded-lg border border-[#262624] bg-[#111111] px-3 py-2.5 text-left font-sans text-[11.5px] leading-relaxed font-normal text-[#F7F6F3] shadow-[0_14px_34px_-8px_rgba(17,17,17,0.5)]"
         >
           <span className="block text-[11px] font-semibold text-white">
-            Virtual Deposit Address (CAP-0084 · 69 chars)
+            Deposit address (CAP-0084, 69 characters)
           </span>
           <span className="mt-0.5 block text-[#D6D5CE]">
-            &ldquo;W...&rdquo; is a Stellar Protocol 30 address format that combines one shared vault
-            with a unique customer ID—no new contract needed.
+            A Stellar address that holds a contract and an account number. All W... addresses here
+            point to the same vault, so a new customer needs no new contract.
           </span>
           <span className="mt-1.5 block rounded bg-white/10 px-2 py-1 font-mono text-[10.5px] break-all text-[#93C5FD]">
             {example}
@@ -381,17 +436,7 @@ export function Modal({
 }) {
   const titleId = useId();
   const subtitleId = useId();
-  const surfaceRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    surfaceRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  const surfaceRef = useDialog(open, onClose);
 
   if (!open) return null;
 
@@ -407,7 +452,7 @@ export function Modal({
       <div
         ref={surfaceRef}
         tabIndex={-1}
-        className={`modal-surface w-full ${maxWidth} rounded-xl border border-[#E6E5DF] bg-white shadow-[0_12px_36px_rgba(17,17,17,0.08)] overflow-hidden focus:outline-none`}
+        className={`modal-surface w-full ${maxWidth} rounded-xl border border-[#E6E5DF] max-h-[calc(100dvh-2rem)] overflow-y-auto bg-white shadow-[0_12px_36px_rgba(17,17,17,0.08)] focus:outline-none`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4 border-b border-[#E6E5DF] px-6 py-4">
@@ -425,7 +470,7 @@ export function Modal({
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="pressable rounded-lg p-1.5 text-[#8A8A84] hover:bg-[#F3F2EE] hover:text-[#111111] cursor-pointer"
+            className="pressable rounded-lg p-1.5 text-[#6B6B66] hover:bg-[#F3F2EE] hover:text-[#111111] cursor-pointer"
           >
             <CloseGlyph className="h-4 w-4" />
           </button>
@@ -453,17 +498,7 @@ export function Drawer({
 }) {
   const titleId = useId();
   const subtitleId = useId();
-  const surfaceRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    surfaceRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  const surfaceRef = useDialog(open, onClose);
 
   if (!open) return null;
 
@@ -497,7 +532,7 @@ export function Drawer({
             type="button"
             onClick={onClose}
             aria-label="Close drawer"
-            className="pressable rounded-lg p-1.5 text-[#8A8A84] hover:bg-[#F3F2EE] hover:text-[#111111] cursor-pointer"
+            className="pressable rounded-lg p-1.5 text-[#6B6B66] hover:bg-[#F3F2EE] hover:text-[#111111] cursor-pointer"
           >
             <CloseGlyph className="h-4 w-4" />
           </button>
@@ -508,72 +543,125 @@ export function Drawer({
   );
 }
 
-/* ── Deterministic Precision QR SVG (for W... deposit modal) ─────────────── */
+/* ── QR code ──────────────────────────────────────────────────────────────── */
 
-export function DeterministicQrSvg({ value, size = 188 }: { value: string; size?: number }) {
-  const cells = 25;
-  const grid: boolean[][] = Array.from({ length: cells }, () => Array(cells).fill(false));
-
-  const drawFinder = (r0: number, c0: number) => {
-    for (let r = 0; r < 7; r++) {
-      for (let c = 0; c < 7; c++) {
-        const isEdge = r === 0 || r === 6 || c === 0 || c === 6;
-        const isCore = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-        grid[r0 + r][c0 + c] = isEdge || isCore;
+export function QrCode({ value, size = 188 }: { value: string; size?: number }) {
+  const { path, viewBox } = useMemo(() => {
+    const qr = qrcode(0, 'M');
+    qr.addData(value);
+    qr.make();
+    const cells = qr.getModuleCount();
+    const quietZone = 4;
+    let d = '';
+    for (let r = 0; r < cells; r++) {
+      for (let c = 0; c < cells; c++) {
+        if (qr.isDark(r, c)) d += `M${c + quietZone} ${r + quietZone}h1v1h-1z`;
       }
     }
-  };
-
-  drawFinder(0, 0);
-  drawFinder(0, cells - 7);
-  drawFinder(cells - 7, 0);
-
-  // Deterministic hash-seeded data modules from W... string
-  let seed = 2166136261;
-  for (let i = 0; i < value.length; i++) {
-    seed ^= value.charCodeAt(i);
-    seed = Math.imul(seed, 16777619) >>> 0;
-  }
-
-  for (let r = 0; r < cells; r++) {
-    for (let c = 0; c < cells; c++) {
-      const inFinder =
-        (r < 8 && c < 8) || (r < 8 && c >= cells - 8) || (r >= cells - 8 && c < 8);
-      if (inFinder) continue;
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      grid[r][c] = ((seed >>> 24) & 1) === 1;
-    }
-  }
-
-  const pad = 2;
-  const viewBox = cells + pad * 2;
+    return { path: d, viewBox: cells + quietZone * 2 };
+  }, [value]);
 
   return (
     <svg
       width={size}
       height={size}
       viewBox={`0 0 ${viewBox} ${viewBox}`}
-      className="rounded-xl border border-[#E6E5DF] bg-white p-2.5"
+      shapeRendering="crispEdges"
+      className="shrink-0 rounded-xl border border-[#E6E5DF] bg-white"
       role="img"
       aria-label={`QR code for ${value}`}
     >
       <rect width={viewBox} height={viewBox} fill="#FFFFFF" />
-      {grid.map((row, r) =>
-        row.map((filled, c) =>
-          filled ? (
-            <rect
-              key={`${r}-${c}`}
-              x={c + pad}
-              y={r + pad}
-              width={0.96}
-              height={0.96}
-              rx={0.14}
-              fill="#111111"
-            />
-          ) : null
-        )
-      )}
+      <path d={path} fill="#111111" />
     </svg>
+  );
+}
+
+/* ── Live / Simulated label and explorer link ─────────────────────────────── */
+
+export function SourceTag({ mode, className }: { mode: NetworkMode; className?: string }) {
+  return mode === 'testnet' ? (
+    <Badge tone="emerald" dot className={className}>
+      Live Testnet
+    </Badge>
+  ) : (
+    <Badge tone="gold" dot className={className}>
+      Simulated
+    </Badge>
+  );
+}
+
+/** Only for transactions that Stellar Testnet confirmed. */
+export function TxLink({ hash, className = '' }: { hash: string; className?: string }) {
+  return (
+    <a
+      href={explorerTxUrl(hash)}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`Open transaction ${hash.slice(0, 8)} on Stellar Expert`}
+      className={`font-mono text-[11.5px] font-medium text-[#1D4ED8] hover:underline ${className}`}
+    >
+      {hash.slice(0, 8)}… ↗
+    </a>
+  );
+}
+
+/* ── Page header ──────────────────────────────────────────────────────────── */
+
+export function PageHeader({
+  title,
+  mode,
+  children,
+  actions,
+}: {
+  title: string;
+  mode: NetworkMode;
+  children: React.ReactNode;
+  actions?: React.ReactNode;
+}) {
+  return (
+    <header className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
+      <div className="min-w-0">
+        <SourceTag mode={mode} />
+        <h1 className="font-editorial mt-3 text-4xl text-[#111111] sm:text-5xl">{title}</h1>
+        <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-[#5C5C58]">{children}</p>
+      </div>
+      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2.5">{actions}</div>}
+    </header>
+  );
+}
+
+/* ── Form field ───────────────────────────────────────────────────────────── */
+
+export const INPUT_CLASS =
+  'h-10 w-full rounded-lg border border-[#DCDCD6] bg-white px-3 text-sm text-[#111111] placeholder:text-[#6B6B66] disabled:opacity-50';
+
+export function Field({
+  label,
+  hint,
+  error,
+  children,
+}: {
+  label: string;
+  hint?: React.ReactNode;
+  error?: string | null;
+  children: (id: string, describedBy: string | undefined) => React.ReactNode;
+}) {
+  const id = useId();
+  const noteId = `${id}-note`;
+  const note = error || hint;
+  return (
+    <div>
+      <label htmlFor={id} className="mb-1.5 block text-xs font-medium text-[#5C5C58]">
+        {label}
+      </label>
+      {children(id, note ? noteId : undefined)}
+      {note && (
+        <p id={noteId} className={`mt-1.5 text-xs ${error ? 'text-[#B91C1C]' : 'text-[#6B6B66]'}`}>
+          {note}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -590,9 +678,9 @@ export function ToastStack({
 
   return (
     <div
-      className="fixed bottom-5 right-5 z-50 flex w-full max-w-sm flex-col gap-2.5 pointer-events-none"
+      className="fixed bottom-4 inset-x-4 sm:left-auto sm:right-5 z-50 flex sm:w-full sm:max-w-sm flex-col gap-2.5 pointer-events-none"
       role="region"
-      aria-label="Treasury notifications"
+      aria-label="Notifications"
       aria-live="polite"
       aria-atomic="false"
     >
@@ -634,7 +722,7 @@ export function ToastStack({
               type="button"
               onClick={() => onDismiss(toast.id)}
               aria-label={`Dismiss ${toast.title}`}
-              className="rounded-md p-1 text-[#8A8A84] hover:bg-[#F3F2EE] hover:text-[#111111] cursor-pointer"
+              className="rounded-md p-1 text-[#6B6B66] hover:bg-[#F3F2EE] hover:text-[#111111] cursor-pointer"
             >
               <CloseGlyph className="h-3.5 w-3.5" />
             </button>

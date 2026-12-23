@@ -18,7 +18,7 @@ export type CctpStage =
   | 'burn_confirmed'
   | 'iris_attested'
   | 'stellar_minted'
-  | 'swept_to_blend';
+  | 'swept';
 
 export interface DeploymentsConfig {
   network?: string;
@@ -68,8 +68,6 @@ export interface VirtualAccount {
   lastActivityAt: string;
   depositCount: number;
   withdrawalCount: number;
-  gasSavedXlm: number;
-  storageRentBytes: 0;
   status: 'active' | 'sweeping';
 }
 
@@ -90,13 +88,9 @@ export interface AssetSleeve {
 
 export interface OracleFeedTelemetry {
   name: string;
-  source: string;
   price: number;
-  deviationBps: number;
-  maxDeviationBps: number;
+  depegBps: number;
   ageSeconds: number;
-  maxStaleSeconds: number;
-  healthy: boolean;
 }
 
 export interface OracleStatus {
@@ -107,21 +101,19 @@ export interface OracleStatus {
   activeAttack: OracleAttackType | null;
   reason: string;
   trippedAt: string | null;
-  deviationBps: number;
-  maxAllowedDeviationBps: number;
-  spotPrice: number;
-  twapPrice: number;
-  vwapDeviationBps: number;
+  divergenceBps: number;
+  maxDivergenceBps: number;
+  depegBps: number;
+  maxDepegBps: number;
   stalenessSeconds: number;
   maxStalenessSeconds: number;
-  quorumSize: number;
-  quorumHealthy: number;
   feeds: OracleFeedTelemetry[];
   lastCheckedAt: string;
 }
 
 export interface CctpTransfer {
   id: string;
+  simulated: true;
   sourceChain: 'base_sepolia' | 'ethereum_sepolia' | 'arbitrum_sepolia';
   sourceDomain: number;
   destinationChain: 'stellar_testnet';
@@ -136,10 +128,9 @@ export interface CctpTransfer {
   mintRecipientBytes32: string;
   destinationCallerBytes32: string;
   hookDataHex: string;
-  sourceTxHash: string;
-  stellarTxHash: string | null;
-  irisEndpoint: string;
-  irisStatus: 'pending' | 'complete' | 'sandbox_simulated';
+  /** Only set when the caller passed the hash of a real burn. */
+  sourceTxHash: string | null;
+  irisStatus: 'pending' | 'complete' | 'simulated';
   attestationHex: string | null;
   stage: CctpStage;
   stages: Array<{
@@ -169,10 +160,13 @@ export interface TreasuryEvent {
   timestamp: string;
   title: string;
   description: string;
+  /** False only for transfers observed on Stellar Testnet. */
+  simulated: boolean;
   amount?: number;
   asset?: AssetSleeveSymbol;
   muxedId?: string;
   wAddress?: string;
+  /** Never set on simulated events. */
   txHash?: string;
   severity: 'info' | 'success' | 'warning' | 'danger';
   meta?: Record<string, unknown>;
@@ -189,7 +183,8 @@ export interface YieldHistoryPoint {
 
 export interface StellarNetworkState {
   connected: boolean;
-  mode: 'testnet' | 'hybrid-sandbox';
+  /** Balances and actions are always simulated; only the ledger and transfer events are read live. */
+  mode: 'simulation';
   rpcUrl: string;
   networkPassphrase: string;
   latestLedger: number | null;
@@ -201,6 +196,7 @@ export interface StellarNetworkState {
   oracleGuardContractId: string;
   cctpForwarderContractId: string;
   usdcSacContractId: string;
+  xlmSacContractId: string;
   onChainEventsObserved: number;
   error?: string;
 }

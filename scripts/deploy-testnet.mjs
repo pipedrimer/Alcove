@@ -2,7 +2,7 @@
 /**
  * MuxSweep — Live Stellar Testnet Deployment & On-Chain Verification Script
  *
- * Self-contained Node.js ES module (Node >= 18, zero external npm dependencies)
+ * Self-contained Node.js ES module (Node >= 22.12, zero external npm dependencies)
  * that wraps `bin/stellar.exe` (or `stellar` on PATH) + Stellar Testnet Friendbot
  * + Soroban RPC JSON-RPC.
  *
@@ -15,10 +15,11 @@
  *  4. Initializes all 3 contracts with cross-linked Contract IDs.
  *  5. Executes real live Testnet verification transactions:
  *       - Set healthy SEP-40 demo feeds on `oracle_guard`
- *       - Deposit into `omnibus_vault` via CAP-0084 `W...` MuxedAddress
- *       - Sweep idle liquidity into `yield_adapter`
- *       - Trip & reset the SEP-40 `oracle_guard` circuit breaker
- *       - Withdraw funds back from `omnibus_vault`
+ *       - Deposit into `omnibus_vault` via CAP-0084 `W...` MuxedAddress (the depositor
+ *         becomes the account owner; the vault auto-sweeps 90% into `yield_adapter`)
+ *       - Fund the yield reserve and harvest
+ *       - Feed diverging prices so `oracle_guard.check_safety` trips by itself
+ *       - Withdraw while tripped, signed by the depositor, then restore & reset the guard
  *  6. Writes all Contract IDs, WASM hashes, CAP-0084 `W...` muxed demo address,
  *     and verified Transaction Hashes + Stellar Expert URLs to `config/deployments.json`.
  *
@@ -349,8 +350,11 @@ async function getLatestAccountTx(publicKey) {
 }
 
 function extractTxHash(combinedOutput) {
-  // Match 64-hex hash commonly emitted by stellar-cli ("Transaction hash: <64hex>" or standalone hex)
-  const labeled = combinedOutput.match(/(?:transaction\s+hash|tx\s*hash|hash)[:=\s]+([0-9a-f]{64})/i);
+  // Match 64-hex hash commonly emitted by stellar-cli ("Transaction hash: <64hex>" or an explorer link)
+  // "Using wasm hash <64hex>" must not match: that is the code hash, not a transaction.
+  const labeled = combinedOutput.match(
+    /(?:transaction\s+hash|tx\s*hash)(?:\s+is)?[:=\s]+([0-9a-f]{64})/i
+  );
   if (labeled) return labeled[1].toLowerCase();
   const urlMatch = combinedOutput.match(/\/tx\/([0-9a-f]{64})/i);
   if (urlMatch) return urlMatch[1].toLowerCase();
@@ -421,11 +425,12 @@ function findWasm(contractName, overridePath) {
   }
 
   const candidates = [
+    // `stellar contract build` writes to the workspace target directory, so look there first
+    path.join(REPO_ROOT, 'target', 'wasm32v1-none', 'release', `${contractName}.wasm`),
     path.join(REPO_ROOT, 'contracts', 'target', 'wasm32v1-none', 'release', `${contractName}.wasm`),
     path.join(REPO_ROOT, 'contracts', 'target', 'wasm32-unknown-unknown', 'release', `${contractName}.wasm`),
     path.join(REPO_ROOT, 'contracts', contractName, 'target', 'wasm32v1-none', 'release', `${contractName}.wasm`),
     path.join(REPO_ROOT, 'contracts', contractName, 'target', 'wasm32-unknown-unknown', 'release', `${contractName}.wasm`),
-    path.join(REPO_ROOT, 'target', 'wasm32v1-none', 'release', `${contractName}.wasm`),
     path.join(REPO_ROOT, 'target', 'wasm32-unknown-unknown', 'release', `${contractName}.wasm`),
   ];
 
@@ -533,14 +538,18 @@ async function invokeContract(
   return res;
 }
 
-function recordTx(transactions, { step, label, contract, fn, txHash, ledger, result, status = 'SUCCESS' }) {
+function recordTx(
+  transactions,
+  { step, label, contract, fn, txHash, ledger, result, amountXlm, status = 'SUCCESS' }
+) {
   transactions.push({
-    step,
+    name: step,
     label,
     contract,
     function: fn,
     hash: txHash || null,
     ledger: ledger || null,
+    ...(amountXlm !== undefined ? { amountXlm } : {}),
     status,
     result: result || null,
     explorerUrl: txHash ? `${EXPLORER_BASE}/tx/${txHash}` : null,
@@ -665,7 +674,7 @@ async function main() {
     saveDeployments(deployments);
     console.error(`\n[error] Missing compiled .wasm artifacts for: ${missing.join(', ')}`);
     console.error(
-      'Build contracts first (e.g. `stellar contract build` or `cargo build --target wasm32v1-none --release`), then re-run `node scripts/deploy-testnet.mjs`.'
+      'Build contracts first (`stellar contract build`), then re-run `node scripts/deploy-testnet.mjs`.'
     );
     process.exit(1);
   }
@@ -833,25 +842,8 @@ async function main() {
 
   // 7. Execute real live Testnet verification transactions
   if (!opts.skipDemoTxs) {
-    // 7a. Register depositor as owner of sub-account #1001 so depositor can withdraw directly
-    const setOwner = await invokeContract(cli.bin, {
-      contractId: vaultDeploy.contractId,
-      fn: 'set_sub_account_owner',
-      fnArgs: ['--muxed_id', opts.subAccountId, '--owner', depositor.publicKey],
-      signer: deployer,
-      label: `Assign sub-account #${opts.subAccountId} withdrawal owner`,
-    });
-    recordTx(transactions, {
-      step: 'set_sub_account_owner',
-      label: `Assign sub-account #${opts.subAccountId} owner`,
-      contract: 'omnibusVault',
-      fn: 'set_sub_account_owner',
-      txHash: setOwner.txHash,
-      ledger: setOwner.ledger,
-      result: setOwner.stdout,
-    });
-
-    // 7b. Deposit 100 tokens (1_000_000_000 stroops = 100 XLM) via real CAP-0084 W... MuxedAddress
+    // 7a. Deposit 100 tokens (1_000_000_000 stroops = 100 XLM) via real CAP-0084 W... MuxedAddress
+    // The depositor becomes the owner of the sub-account; no admin call is involved.
     // Falls back to deposit_for_id only if Testnet RPC/protocol rejects W... XDR encoding
     const depositAmount = '1000000000';
     try {
@@ -876,6 +868,7 @@ async function main() {
         fn: 'deposit_muxed',
         txHash: depMuxed.txHash,
         ledger: depMuxed.ledger,
+        amountXlm: 100,
         result: depMuxed.stdout,
       });
     } catch (err) {
@@ -903,51 +896,90 @@ async function main() {
         fn: 'deposit_for_id',
         txHash: depById.txHash,
         ledger: depById.ledger,
+        amountXlm: 100,
         result: depById.stdout,
       });
     }
 
-    // 7c. Explicit sweep_to_yield (deposit auto-sweeps when healthy; deposit another 50 XLM or invoke sweep_to_yield)
-    try {
-      const sweepRes = await invokeContract(cli.bin, {
-        contractId: vaultDeploy.contractId,
-        fn: 'sweep_to_yield',
-        fnArgs: [],
-        signer: deployer,
-        label: 'Sweep excess idle omnibus liquidity into YieldAdapter',
-      });
-      recordTx(transactions, {
-        step: 'sweep_to_yield',
-        label: 'Sweep idle omnibus buffer into YieldAdapter',
-        contract: 'omnibusVault',
-        fn: 'sweep_to_yield',
-        txHash: sweepRes.txHash,
-        ledger: sweepRes.ledger,
-        result: sweepRes.stdout,
-      });
-    } catch (err) {
-      console.warn(`  [info] sweep_to_yield note: ${err.message.split('\n')[0]}`);
-    }
-
-    // 7d. Trigger SEP-40 OracleGuard circuit breaker (YieldBlox-style single-venue divergence)
-    const tripRes = await invokeContract(cli.bin, {
-      contractId: oracleDeploy.contractId,
-      fn: 'trip_circuit_breaker',
-      fnArgs: ['--reason', 'DIVERGE'],
-      signer: guardian,
-      label: 'Trip SEP-40 OracleGuard circuit breaker (DIVERGE)',
+    // 7b. Fund the reserve that pays Testnet yield, then harvest into the share index
+    const fundRes = await invokeContract(cli.bin, {
+      contractId: yieldDeploy.contractId,
+      fn: 'fund_yield_reserve',
+      fnArgs: ['--from', deployer.publicKey, '--amount', '500000000'],
+      signer: deployer,
+      label: 'Fund YieldAdapter reserve with 50 XLM',
     });
     recordTx(transactions, {
-      step: 'oracle_trip',
-      label: 'Trip SEP-40 OracleGuard circuit breaker (DIVERGE)',
+      step: 'fund_yield_reserve',
+      label: 'Fund the YieldAdapter reserve that pays Testnet yield',
+      contract: 'yieldAdapter',
+      fn: 'fund_yield_reserve',
+      txHash: fundRes.txHash,
+      ledger: fundRes.ledger,
+      amountXlm: 50,
+      result: fundRes.stdout,
+    });
+
+    const harvestRes = await invokeContract(cli.bin, {
+      contractId: vaultDeploy.contractId,
+      fn: 'harvest_yield',
+      signer: deployer,
+      label: 'Harvest accrued yield into the global share index',
+    });
+    recordTx(transactions, {
+      step: 'harvest_yield',
+      label: 'Harvest accrued yield into the global share index',
+      contract: 'omnibusVault',
+      fn: 'harvest_yield',
+      txHash: harvestRes.txHash,
+      ledger: harvestRes.ledger,
+      amountXlm: Number(harvestRes.stdout.replace(/\D/g, '') || 0) / 1e7,
+      result: harvestRes.stdout,
+    });
+
+    // 7c. Feed diverging prices and let check_safety() trip the breaker by itself
+    const attackSec = String(Math.floor(Date.now() / 1000));
+    const attackFeeds = await invokeContract(cli.bin, {
+      contractId: oracleDeploy.contractId,
+      fn: 'set_demo_feeds',
+      fnArgs: [
+        '--primary_price', '11840000', '--primary_ts', attackSec,
+        '--secondary_price', '10000000', '--secondary_ts', attackSec,
+      ],
+      signer: guardian,
+      label: 'Inject a simulated single-venue price spike ($1.184 vs $1.000)',
+    });
+    recordTx(transactions, {
+      step: 'oracle_inject_divergence',
+      label: 'Inject a simulated price spike into one feed ($1.184 vs $1.000)',
       contract: 'oracleGuard',
-      fn: 'trip_circuit_breaker',
+      fn: 'set_demo_feeds',
+      txHash: attackFeeds.txHash,
+      ledger: attackFeeds.ledger,
+      result: attackFeeds.stdout,
+    });
+
+    const tripRes = await invokeContract(cli.bin, {
+      contractId: oracleDeploy.contractId,
+      fn: 'check_safety',
+      signer: deployer,
+      label: 'check_safety() detects the divergence and trips the breaker',
+    });
+    const tripReport = JSON.parse(tripRes.stdout);
+    if (tripReport.is_safe !== false || tripReport.reason_code !== 'DIVERGE') {
+      throw new Error(`Expected check_safety to trip with DIVERGE, got: ${tripRes.stdout}`);
+    }
+    recordTx(transactions, {
+      step: 'oracle_trip',
+      label: 'check_safety() detects the divergence and trips the breaker (DIVERGE)',
+      contract: 'oracleGuard',
+      fn: 'check_safety',
       txHash: tripRes.txHash,
       ledger: tripRes.ledger,
       result: tripRes.stdout,
     });
 
-    // 7e. Prove unconditional exit hatch: withdraw 25 XLM WHILE circuit breaker is tripped!
+    // 7d. Prove unconditional exit hatch: withdraw 25 XLM WHILE circuit breaker is tripped!
     const withdrawRes = await invokeContract(cli.bin, {
       contractId: vaultDeploy.contractId,
       fn: 'withdraw',
@@ -966,15 +998,27 @@ async function main() {
     });
     recordTx(transactions, {
       step: 'withdraw_under_breaker',
-      label: 'Withdraw 25 XLM during tripped circuit breaker (exit hatch verified)',
+      label: 'Owner withdraws 25 XLM while the breaker is tripped',
       contract: 'omnibusVault',
       fn: 'withdraw',
       txHash: withdrawRes.txHash,
       ledger: withdrawRes.ledger,
+      amountXlm: 25,
       result: withdrawRes.stdout,
     });
 
-    // 7f. Reset SEP-40 OracleGuard circuit breaker back to healthy
+    // 7e. Restore healthy feeds, then reset the breaker
+    const healthySec = String(Math.floor(Date.now() / 1000));
+    await invokeContract(cli.bin, {
+      contractId: oracleDeploy.contractId,
+      fn: 'set_demo_feeds',
+      fnArgs: [
+        '--primary_price', '10000000', '--primary_ts', healthySec,
+        '--secondary_price', '10000000', '--secondary_ts', healthySec,
+      ],
+      signer: guardian,
+      label: 'Restore healthy feeds',
+    });
     const resetRes = await invokeContract(cli.bin, {
       contractId: oracleDeploy.contractId,
       fn: 'reset_circuit_breaker',
@@ -1005,26 +1049,32 @@ async function main() {
       contractId: oracleDeploy.contractId,
       wasmHash: oracleDeploy.wasmHash,
       wasmPath: oracleDeploy.wasmPath,
+      uploadTx: oracleDeploy.uploadTxHash,
       deployTxHash: oracleDeploy.deployTxHash,
+      initTx: initOracle.txHash,
       explorerUrl: oracleDeploy.explorerUrl,
     },
     yieldAdapter: {
       contractId: yieldDeploy.contractId,
       wasmHash: yieldDeploy.wasmHash,
       wasmPath: yieldDeploy.wasmPath,
+      uploadTx: yieldDeploy.uploadTxHash,
       deployTxHash: yieldDeploy.deployTxHash,
+      initTx: initYield.txHash,
       explorerUrl: yieldDeploy.explorerUrl,
     },
     omnibusVault: {
       contractId: vaultDeploy.contractId,
       wasmHash: vaultDeploy.wasmHash,
       wasmPath: vaultDeploy.wasmPath,
+      uploadTx: vaultDeploy.uploadTxHash,
       deployTxHash: vaultDeploy.deployTxHash,
+      initTx: initVault.txHash,
       explorerUrl: vaultDeploy.explorerUrl,
     },
   };
   deployments.muxedDemo = {
-    subAccountId: opts.subAccountId,
+    subAccountId: Number(opts.subAccountId),
     baseContractId: vaultDeploy.contractId,
     muxedAddress,
   };

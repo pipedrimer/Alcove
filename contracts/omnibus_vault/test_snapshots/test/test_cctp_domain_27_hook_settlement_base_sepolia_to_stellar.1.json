@@ -523,22 +523,6 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "ActiveSubAccounts"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "vec": [
-                          {
-                            "u64": "27000042"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
                             "symbol": "Config"
                           }
                         ]
@@ -622,6 +606,14 @@
                       },
                       "val": {
                         "map": [
+                          {
+                            "key": {
+                              "symbol": "active_sub_accounts_count"
+                            },
+                            "val": {
+                              "u32": 1
+                            }
+                          },
                           {
                             "key": {
                               "symbol": "deployed_principal"

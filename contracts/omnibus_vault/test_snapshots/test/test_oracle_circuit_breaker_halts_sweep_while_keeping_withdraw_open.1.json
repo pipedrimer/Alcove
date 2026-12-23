@@ -807,7 +807,9 @@
                     "key": {
                       "symbol": "owner"
                     },
-                    "val": "void"
+                    "val": {
+                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
+                    }
                   },
                   {
                     "key": {
@@ -856,22 +858,6 @@
                     "wasm": "95616f137b71f2524c5c1a9911d7c51abf81930f93f7a6cae2fa8967c03d14fb"
                   },
                   "storage": [
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "ActiveSubAccounts"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "vec": [
-                          {
-                            "u64": "9090"
-                          }
-                        ]
-                      }
-                    },
                     {
                       "key": {
                         "vec": [
@@ -957,6 +943,14 @@
                       },
                       "val": {
                         "map": [
+                          {
+                            "key": {
+                              "symbol": "active_sub_accounts_count"
+                            },
+                            "val": {
+                              "u32": 1
+                            }
+                          },
                           {
                             "key": {
                               "symbol": "deployed_principal"

@@ -73,7 +73,6 @@ const spawnAccountsSchema = z.object({
 const depositSchema = z.object({
   amount: z.coerce.number().positive().max(100_000_000),
   rail: z.enum(['native_w', 'cctp_base', 'cctp_eth']).default('native_w'),
-  txHash: z.string().trim().min(8).max(128).optional(),
   autoSweep: z.boolean().optional(),
 });
 
@@ -157,6 +156,8 @@ app.get('/api/health', async (_req: Request, res: Response) => {
     service: 'muxsweep-api',
     version: '1.0.0',
     mode: latestState.mode,
+    notice:
+      'Accounts, balances, bridge transfers and prices from this API are simulated. The web app reads Stellar Testnet directly.',
     stellar: {
       connected: latestState.connected,
       rpcUrl: latestState.rpcUrl,
@@ -169,6 +170,7 @@ app.get('/api/health', async (_req: Request, res: Response) => {
       oracleGuardContractId: latestState.oracleGuardContractId,
       cctpForwarderContractId: latestState.cctpForwarderContractId,
       usdcSacContractId: latestState.usdcSacContractId,
+      xlmSacContractId: latestState.xlmSacContractId,
       blendTestnetV2Pool: 'CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF',
       reflectorExternalOracle: 'CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63',
       reflectorDexOracle: 'CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQXOQHRGHK4D6HLP',
@@ -278,7 +280,7 @@ app.post('/api/accounts/:muxedId/withdraw', (req: Request, res: Response, next: 
 });
 
 // ---------------------------------------------------------------------------
-// Circle CCTP Domain 27 Bridge
+// Simulated Circle CCTP bridge
 // ---------------------------------------------------------------------------
 
 app.get('/api/cctp/transfers', (_req: Request, res: Response) => {
@@ -308,6 +310,7 @@ app.post('/api/cctp/initiate', (req: Request, res: Response, next: NextFunction)
         mintRecipient: transfer.mintRecipientBytes32,
         destinationCaller: transfer.destinationCallerBytes32,
         hookData: transfer.hookDataHex,
+        hookRecipient: stellarService.getVaultContractId(),
         targetWAddress: transfer.wAddress,
         muxedId: transfer.muxedId,
         evmAmountMicroUsdc: transfer.amountU64Micro,
@@ -320,7 +323,7 @@ app.post('/api/cctp/initiate', (req: Request, res: Response, next: NextFunction)
 });
 
 // ---------------------------------------------------------------------------
-// SEP-40 Oracle Circuit Breaker Guard
+// Simulated safety check
 // ---------------------------------------------------------------------------
 
 app.get('/api/oracle/status', (_req: Request, res: Response) => {
@@ -343,7 +346,7 @@ app.post('/api/oracle/reset', (_req: Request, res: Response) => {
 });
 
 // ---------------------------------------------------------------------------
-// O(1) Omnibus Sweep & Yield Harvest
+// Simulated sweep and harvest
 // ---------------------------------------------------------------------------
 
 app.post('/api/sweep', (_req: Request, res: Response, next: NextFunction) => {

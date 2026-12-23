@@ -40,39 +40,24 @@ export const CCTP_SOURCE_CHAINS = {
 
 export type CctpSourceChainKey = keyof typeof CCTP_SOURCE_CHAINS;
 
-export interface IrisAttestationLookupResult {
-  live: boolean;
-  status: 'complete' | 'pending' | 'sandbox_simulated';
-  endpoint: string;
-  attestationHex: string;
-  messageHex?: string;
-}
-
 /**
- * Encodes Circle CCTP v2 Stellar CctpForwarder `hook_data` payload carrying:
- *   - 4-byte magic tag ("MUXW")
- *   - 1-byte version (0x01)
- *   - 32-byte omnibus vault Soroban contract hash
- *   - 8-byte big-endian uint64 muxed_id (CAP-0084)
- *   - 1-byte UTF-8 length + ASCII CAP-0084 'W...' StrKey (69 bytes)
+ * hookData layout read by Circle's CctpForwarder on Stellar
+ * (https://developers.circle.com/cctp/references/stellar):
+ *
+ *   bytes 0-23   reserved, all zero
+ *   bytes 24-27  version, u32 big-endian, 0
+ *   bytes 28-31  recipient length L, u32 big-endian
+ *   next L bytes recipient address as text: G..., M... or C... only, not W...
+ *   the rest     optional data for the integrator, which Circle's contract ignores
+ *
+ * A W... address is therefore sent as its vault contract plus the account ID as extra data.
  */
 export function encodeCctpHookData(wAddress: string): string {
-  const { contractBytes, muxedIdBytes } = decodeMuxedContractAddress(wAddress);
-  const wAscii = Buffer.from(wAddress, 'ascii');
-  const magic = Buffer.from('MUXW', 'ascii'); // 4 bytes
-  const header = Buffer.alloc(1 + 1);
-  header[0] = 0x01; // hook schema v1
-  header[1] = wAscii.length; // 69 bytes
-
-  const payload = Buffer.concat([
-    magic,
-    header.subarray(0, 1),
-    Buffer.from(contractBytes),
-    Buffer.from(muxedIdBytes),
-    header.subarray(1, 2),
-    wAscii,
-  ]);
-  return `0x${payload.toString('hex')}`;
+  const { contractId, muxedIdBytes } = decodeMuxedContractAddress(wAddress);
+  const recipient = Buffer.from(contractId, 'ascii');
+  const header = Buffer.alloc(32);
+  header.writeUInt32BE(recipient.length, 28);
+  return `0x${Buffer.concat([header, recipient, Buffer.from(muxedIdBytes)]).toString('hex')}`;
 }
 
 export class CctpService {
@@ -100,70 +85,27 @@ export class CctpService {
     return total;
   }
 
-  /**
-   * Queries Circle's real Iris Sandbox API v2 for a source-domain burn transaction.
-   * Falls back cleanly to deterministic sandbox attestation when given a demo/synthetic txHash.
-   */
-  public async lookupIrisAttestation(
-    sourceDomain: number,
-    txHash: string
-  ): Promise<IrisAttestationLookupResult> {
+  /** Returns Circle's attestation for a real burn transaction, or null if there is none. */
+  private async lookupIrisAttestation(sourceDomain: number, txHash: string): Promise<string | null> {
     const endpoint = `${CIRCLE_IRIS_API_URL}/v2/messages/${sourceDomain}?transactionHash=${encodeURIComponent(txHash)}`;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 3500);
-
     try {
       const res = await fetch(endpoint, {
-        method: 'GET',
         headers: { Accept: 'application/json' },
-        signal: controller.signal,
+        signal: AbortSignal.timeout(3_500),
       });
-
-      if (res.ok) {
-        const data = (await res.json()) as {
-          messages?: Array<{
-            status?: string;
-            attestation?: string;
-            message?: string;
-          }>;
-        };
-        const first = data.messages?.[0];
-        if (first && first.attestation && first.attestation !== 'PENDING') {
-          return {
-            live: true,
-            status: 'complete',
-            endpoint,
-            attestationHex: first.attestation,
-            messageHex: first.message,
-          };
-        }
-      }
+      if (!res.ok) return null;
+      const data = (await res.json()) as { messages?: Array<{ attestation?: string }> };
+      const attestation = data.messages?.[0]?.attestation;
+      return attestation && attestation !== 'PENDING' ? attestation : null;
     } catch {
-      // Sandbox network unreachable or synthetic demo txHash -> deterministic fallback below
-    } finally {
-      clearTimeout(timeout);
+      return null;
     }
-
-    const simulatedSig = crypto
-      .createHash('sha256')
-      .update(`iris-v2-domain-${sourceDomain}-to-27-${txHash}`)
-      .digest('hex');
-    const simulatedSig2 = crypto
-      .createHash('sha256')
-      .update(`iris-v2-sig2-${txHash}`)
-      .digest('hex');
-
-    return {
-      live: false,
-      status: 'sandbox_simulated',
-      endpoint,
-      attestationHex: `0x${simulatedSig}${simulatedSig2}1b`,
-    };
   }
 
   /**
-   * Initiates a Circle CCTP v2 Domain 27 bridge into a CAP-0084 'W...' account
-   * targeting Stellar's CctpForwarder with encoded hook_data, and drives the 4-stage live pipeline.
+   * Builds the payload of a CCTP v2 transfer to Stellar and simulates its four stages.
+   * Nothing is burned or minted. If the caller passes the hash of a real burn, Circle's
+   * sandbox is asked for its attestation.
    */
   public initiateBridge(params: {
     sourceChain: CctpSourceChainKey;
@@ -174,14 +116,13 @@ export class CctpService {
     cctpForwarder: string;
     sourceTxHash?: string;
     onStageUpdate: (transfer: CctpTransfer, stage: CctpStage, detail: string) => void;
-    onMintedAndSweep: (transfer: CctpTransfer) => { swept: boolean; reason: string; stellarTxHash: string };
+    onMintedAndSweep: (transfer: CctpTransfer) => { swept: boolean; reason: string };
   }): CctpTransfer {
     const chainMeta = CCTP_SOURCE_CHAINS[params.sourceChain];
     const id = `cctp_${crypto.randomBytes(6).toString('hex')}`;
     const now = new Date().toISOString();
 
-    const sourceTxHash =
-      params.sourceTxHash || `0x${crypto.randomBytes(32).toString('hex')}`;
+    const sourceTxHash = params.sourceTxHash ?? null;
     const mintRecipientBytes32 = contractIdToBytes32Hex(params.cctpForwarder);
     const destinationCallerBytes32 = mintRecipientBytes32;
     const hookDataHex = encodeCctpHookData(params.wAddress);
@@ -189,10 +130,10 @@ export class CctpService {
     // EVM USDC uses 6 decimals; Stellar USDC SAC uses 7 decimals (stroops)
     const amountU64Micro = BigInt(Math.round(params.amount * 1e6)).toString();
     const amountStellarStroops = BigInt(Math.round(params.amount * 1e7)).toString();
-    const irisEndpoint = `${CIRCLE_IRIS_API_URL}/v2/messages/${chainMeta.domain}?transactionHash=${sourceTxHash}`;
 
     const transfer: CctpTransfer = {
       id,
+      simulated: true,
       sourceChain: params.sourceChain,
       sourceDomain: chainMeta.domain,
       destinationChain: 'stellar_testnet',
@@ -208,39 +149,39 @@ export class CctpService {
       destinationCallerBytes32,
       hookDataHex,
       sourceTxHash,
-      stellarTxHash: null,
-      irisEndpoint,
       irisStatus: 'pending',
       attestationHex: null,
       stage: 'burn_confirmed',
       stages: [
         {
           stage: 'burn_confirmed',
-          label: `${chainMeta.name} Burn Confirmed (Domain ${chainMeta.domain})`,
+          label: `Burn on ${chainMeta.name} (simulated)`,
           status: 'completed',
           timestamp: now,
-          detail: `depositForBurnWithHook(${amountU64Micro} micro-USDC, destDomain=27) confirmed on ${chainMeta.name}.`,
+          detail: `depositForBurnWithHook(${amountU64Micro} micro-USDC, destinationDomain=27) would be sent on ${chainMeta.name}.`,
         },
         {
           stage: 'iris_attested',
-          label: 'Circle Iris v2 Fast Attestation',
+          label: 'Circle attestation',
           status: 'active',
           timestamp: null,
-          detail: `Querying Iris Sandbox API v2 (/v2/messages/${chainMeta.domain}) for Domain 27 attestation...`,
+          detail: sourceTxHash
+            ? 'Asking the Circle sandbox about the given burn.'
+            : 'Circle would sign the burn message.',
         },
         {
           stage: 'stellar_minted',
-          label: 'Stellar Domain 27 Mint via CctpForwarder',
+          label: 'Mint and forward on Stellar (simulated)',
           status: 'pending',
           timestamp: null,
-          detail: `Pending mint to CctpForwarder -> forward hook_data to W... muxed_id #${params.muxedId}.`,
+          detail: 'CctpForwarder would mint the USDC and send it to the vault.',
         },
         {
-          stage: 'swept_to_blend',
-          label: 'O(1) Omnibus Sweep to Blend v2.1',
+          stage: 'swept',
+          label: 'Credit and sweep (simulated)',
           status: 'pending',
           timestamp: null,
-          detail: 'Pending SEP-40 oracle check and Blend v2.1 yield pool allocation.',
+          detail: `Account #${params.muxedId} would be credited, then idle money swept if prices are safe.`,
         },
       ],
       createdAt: now,
@@ -249,42 +190,43 @@ export class CctpService {
 
     this.transfers.set(id, transfer);
 
-    // Stage 2: Iris attestation (~1.6s)
+    // Stage 2: attestation
     const t1 = setTimeout(async () => {
       this.activeTimers.delete(t1);
-      const iris = await this.lookupIrisAttestation(chainMeta.domain, sourceTxHash);
+      const attestation = sourceTxHash
+        ? await this.lookupIrisAttestation(chainMeta.domain, sourceTxHash)
+        : null;
       const ts = new Date().toISOString();
       transfer.stage = 'iris_attested';
-      transfer.irisStatus = iris.status === 'complete' ? 'complete' : 'sandbox_simulated';
-      transfer.attestationHex = iris.attestationHex;
+      transfer.irisStatus = attestation ? 'complete' : 'simulated';
+      transfer.attestationHex = attestation;
       transfer.updatedAt = ts;
       transfer.stages[1].status = 'completed';
       transfer.stages[1].timestamp = ts;
-      transfer.stages[1].detail = iris.live
-        ? `Live Circle Iris v2 attestation verified (${iris.attestationHex.slice(0, 18)}...).`
-        : `Iris Sandbox v2 attestation verified (${iris.attestationHex.slice(0, 18)}...) for Domain ${chainMeta.domain} -> 27.`;
+      transfer.stages[1].detail = attestation
+        ? `Circle returned an attestation for the given burn (${attestation.slice(0, 18)}...).`
+        : 'Simulated. No Circle attestation was requested or found.';
       transfer.stages[2].status = 'active';
       params.onStageUpdate(transfer, 'iris_attested', transfer.stages[1].detail);
 
-      // Stage 3: Stellar CctpForwarder mint + CAP-0084 muxed credit (~1.7s)
+      // Stage 3: simulated mint and credit
       const t2 = setTimeout(() => {
         this.activeTimers.delete(t2);
         const tsMint = new Date().toISOString();
         const outcome = params.onMintedAndSweep(transfer);
-        transfer.stellarTxHash = outcome.stellarTxHash;
         transfer.stage = 'stellar_minted';
         transfer.updatedAt = tsMint;
         transfer.stages[2].status = 'completed';
         transfer.stages[2].timestamp = tsMint;
-        transfer.stages[2].detail = `Minted ${amountStellarStroops} stroops (${params.amount.toLocaleString()} USDC) via CctpForwarder -> CAP-0084 muxed_id #${params.muxedId}.`;
+        transfer.stages[2].detail = `Simulated mint of ${params.amount.toLocaleString()} USDC for account #${params.muxedId}.`;
         transfer.stages[3].status = 'active';
         params.onStageUpdate(transfer, 'stellar_minted', transfer.stages[2].detail);
 
-        // Stage 4: Omnibus sweep into Blend v2.1 (or held in idle buffer if SEP-40 breaker tripped) (~1.4s)
+        // Stage 4: simulated sweep, or held liquid while the breaker is tripped
         const t3 = setTimeout(() => {
           this.activeTimers.delete(t3);
           const tsSweep = new Date().toISOString();
-          transfer.stage = 'swept_to_blend';
+          transfer.stage = 'swept';
           transfer.updatedAt = tsSweep;
           if (outcome.swept) {
             transfer.stages[3].status = 'completed';
@@ -295,7 +237,7 @@ export class CctpService {
             transfer.stages[3].timestamp = tsSweep;
             transfer.stages[3].detail = outcome.reason;
           }
-          params.onStageUpdate(transfer, 'swept_to_blend', transfer.stages[3].detail);
+          params.onStageUpdate(transfer, 'swept', transfer.stages[3].detail);
         }, 1400);
         t3.unref();
         this.activeTimers.add(t3);

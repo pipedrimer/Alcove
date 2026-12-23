@@ -47,13 +47,11 @@ interface AccountRecord {
   lastActivityAt: string;
   depositCount: number;
   withdrawalCount: number;
-  gasSavedXlm: number;
   status: 'active' | 'sweeping';
 }
 
 const MAX_EVENTS = 150;
 const MAX_HISTORY_POINTS = 60;
-const BASE_CONTRACT_DEPLOY_SAVINGS_XLM = 4.25; // Approximate XLM saved vs deploying a dedicated Soroban sub-vault contract
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -63,9 +61,61 @@ function round6(n: number): number {
   return Math.round(n * 1_000_000) / 1_000_000;
 }
 
-function randomStellarTxHash(): string {
-  return crypto.randomBytes(32).toString('hex');
+/** Limits of the OracleGuard contract deployed on Testnet. */
+const ORACLE_LIMITS = { divergenceBps: 25, depegBps: 50, stalenessSeconds: 3600 };
+
+const bps = (diff: number, base: number): number =>
+  Math.floor((Math.abs(Math.round(diff * 1e7)) * 10_000) / Math.round(base * 1e7));
+
+/** Same formulas and order as the contract, applied to simulated prices. */
+function evaluateFeeds(
+  primary: number,
+  secondary: number,
+  ageSeconds: number,
+  activeAttack: OracleAttackType | null
+): OracleStatus {
+  const now = new Date().toISOString();
+  const divergenceBps = bps(primary - secondary, primary);
+  const depegBps = Math.max(bps(primary - 1, 1), bps(secondary - 1, 1));
+  const stale = ageSeconds > ORACLE_LIMITS.stalenessSeconds;
+  let reason: string | null = null;
+  if (stale) reason = `STALE: prices are ${ageSeconds}s old, the limit is ${ORACLE_LIMITS.stalenessSeconds}s.`;
+  else if (divergenceBps > ORACLE_LIMITS.divergenceBps)
+    reason = `DIVERGE: the feeds differ by ${divergenceBps} bps, the limit is ${ORACLE_LIMITS.divergenceBps} bps.`;
+  else if (depegBps > ORACLE_LIMITS.depegBps)
+    reason = `DEPEG: a price is ${depegBps} bps from $1.00, the limit is ${ORACLE_LIMITS.depegBps} bps.`;
+
+  const feed = (name: string, price: number) => ({
+    name,
+    price,
+    depegBps: bps(price - 1, 1),
+    ageSeconds,
+  });
+  return {
+    healthy: reason === null,
+    circuitBreakerTripped: reason !== null,
+    sweepsBlocked: reason !== null,
+    withdrawalsOpen: true,
+    activeAttack,
+    reason: reason ?? 'Both simulated feeds are recent and agree.',
+    trippedAt: reason ? now : null,
+    divergenceBps,
+    maxDivergenceBps: ORACLE_LIMITS.divergenceBps,
+    depegBps,
+    maxDepegBps: ORACLE_LIMITS.depegBps,
+    stalenessSeconds: ageSeconds,
+    maxStalenessSeconds: ORACLE_LIMITS.stalenessSeconds,
+    feeds: [feed('Simulated feed 1', primary), feed('Simulated feed 2', secondary)],
+    lastCheckedAt: now,
+  };
 }
+
+const HEALTHY_FEEDS = [0.9999, 1.0001, 240] as const;
+const ATTACK_FEEDS: Record<OracleAttackType, readonly [number, number, number]> = {
+  yieldblox_vwap: [1.184, 1, 30],
+  depeg: [0.982, 0.982, 30],
+  stale: [1, 1, 7200],
+};
 
 export class TreasuryEngine extends EventEmitter {
   private readonly stellar: StellarService;
@@ -76,12 +126,11 @@ export class TreasuryEngine extends EventEmitter {
   private readonly yieldHistory: YieldHistoryPoint[] = [];
 
   private nextAutoMuxedId = 7001n;
-  private totalYieldDistributed = 48_920.45;
-  private baseline24hCctpInflows = 615_000;
-  private sweepCount = 19;
-  private harvestCount = 14;
-  private lastSweepAt: string;
-  private lastHarvestAt: string;
+  private totalYieldDistributed = 0;
+  private sweepCount = 0;
+  private harvestCount = 0;
+  private lastSweepAt: string | null = null;
+  private lastHarvestAt: string | null = null;
   private tickTimer: NodeJS.Timeout | null = null;
   private tickCounter = 0;
 
@@ -92,41 +141,26 @@ export class TreasuryEngine extends EventEmitter {
     this.stellar = stellar;
     this.cctp = cctp;
 
-    const nowIso = new Date().toISOString();
-    this.lastSweepAt = new Date(Date.now() - 8 * 60 * 1000).toISOString();
-    this.lastHarvestAt = new Date(Date.now() - 22 * 60 * 1000).toISOString();
-
-    this.oracle = this.buildHealthyOracle(nowIso);
+    this.oracle = evaluateFeeds(...HEALTHY_FEEDS, null);
     this.initSleeves();
-    this.seedInstitutionalAccounts();
-    this.seedYieldHistory();
-    this.seedInitialEvents();
+    this.seedSampleAccounts();
+    this.appendHistoryPoint();
 
-    // If config/deployments.json is updated with a live Testnet contract ID, re-encode W... addresses
+    // Re-encode the W... addresses if config/deployments.json gets a new vault.
     this.stellar.onVaultContractChanged((newVaultContractId) => {
       for (const acc of this.accounts.values()) {
         acc.vaultContractId = newVaultContractId;
         acc.wAddress = encodeMuxedContractAddress(newVaultContractId, acc.muxedId);
       }
-      this.recordEvent({
-        type: 'stellar_event',
-        title: 'Live Testnet Omnibus Vault Bound',
-        description: `Detected deployed Soroban OmnibusVault (${newVaultContractId.slice(0, 10)}...) in deployments.json; re-derived all ${this.accounts.size} CAP-0084 W... addresses.`,
-        severity: 'success',
-        meta: { vaultContractId: newVaultContractId },
-      });
     });
 
-    // Reconcile any live Testnet USDC SAC to_muxed_id transfer events observed on RPC
+    // Real transfers to the deployed vault. They are listed only, not added to simulated balances.
     this.stellar.onMuxedTransfer((tx) => {
       this.recordEvent({
         type: 'stellar_event',
-        title: `On-Chain SAC Transfer Observed (Ledger #${tx.ledger})`,
-        description: tx.toMuxedId
-          ? `Detected ${tx.amountUsdc.toLocaleString()} USDC transfer to muxed_id #${tx.toMuxedId} on Stellar Testnet.`
-          : `Detected ${tx.amountUsdc.toLocaleString()} USDC transfer to OmnibusVault on Stellar Testnet.`,
-        amount: tx.amountUsdc,
-        asset: 'USDC',
+        simulated: false,
+        title: `Transfer to the Testnet vault (ledger ${tx.ledger})`,
+        description: `${tx.amountXlm.toLocaleString()} XLM${tx.toMuxedId ? ` for account #${tx.toMuxedId}` : ''}.`,
         muxedId: tx.toMuxedId ?? undefined,
         txHash: tx.txHash,
         severity: 'info',
@@ -139,8 +173,8 @@ export class TreasuryEngine extends EventEmitter {
     const initial: SleeveInternal[] = [
       {
         symbol: 'USDC',
-        name: 'Circle USDC Institutional',
-        protocol: 'Blend v2.1 Fixed-Pool + Backstop',
+        name: 'Sample USDC lending',
+        protocol: 'Sample lending pool',
         baseApy: 7.42,
         liveApy: 7.42,
         sharePrice: 1.041825,
@@ -151,8 +185,8 @@ export class TreasuryEngine extends EventEmitter {
       },
       {
         symbol: 'USDT0',
-        name: 'Omnichain USDT0 Liquidity',
-        protocol: 'DeFindex Multi-Pool Strategy',
+        name: 'Sample USDT0 lending',
+        protocol: 'Sample lending pool',
         baseApy: 8.18,
         liveApy: 8.18,
         sharePrice: 1.03641,
@@ -163,8 +197,8 @@ export class TreasuryEngine extends EventEmitter {
       },
       {
         symbol: 'YLDS',
-        name: 'Figure YLDS Yield Token',
-        protocol: 'Regulated T-Bill Carry Sleeve',
+        name: 'Sample YLDS treasury bills',
+        protocol: 'Sample T-bill sleeve',
         baseApy: 5.25,
         liveApy: 5.25,
         sharePrice: 1.02895,
@@ -175,8 +209,8 @@ export class TreasuryEngine extends EventEmitter {
       },
       {
         symbol: 'MGUSD',
-        name: 'Meridian Sovereign MGUSD',
-        protocol: 'Short-Duration Treasury Vault',
+        name: 'Sample MGUSD reserve',
+        protocol: 'Sample reserve sleeve',
         baseApy: 5.88,
         liveApy: 5.88,
         sharePrice: 1.03124,
@@ -192,7 +226,7 @@ export class TreasuryEngine extends EventEmitter {
     }
   }
 
-  private seedInstitutionalAccounts(): void {
+  private seedSampleAccounts(): void {
     const vaultId = this.stellar.getVaultContractId();
     const seeds: Array<{
       muxedId: string;
@@ -311,7 +345,6 @@ export class TreasuryEngine extends EventEmitter {
         lastActivityAt,
         depositCount: s.deposits,
         withdrawalCount: s.withdrawals,
-        gasSavedXlm: BASE_CONTRACT_DEPLOY_SAVINGS_XLM,
         status: 'active',
       };
       this.accounts.set(s.muxedId, record);
@@ -335,144 +368,13 @@ export class TreasuryEngine extends EventEmitter {
     }
   }
 
-  private seedYieldHistory(): void {
-    const now = Date.now();
-    const currentTvl = this.getTotalTvl();
-    const currentSharePrice = this.getCompositeSharePrice();
-    const currentApy = this.getWeightedApy();
-
-    for (let i = 23; i >= 0; i--) {
-      const ts = new Date(now - i * 3600 * 1000);
-      const factor = 1 - i * 0.0022;
-      const spFactor = 1 - i * 0.00018;
-      const apyWave = Math.sin(i * 0.45) * 0.14;
-      this.yieldHistory.push({
-        timestamp: ts.toISOString(),
-        label: ts.toISOString().slice(11, 16),
-        tvl: round2(currentTvl * factor),
-        sharePrice: round6(currentSharePrice * spFactor),
-        apy: round2(currentApy + apyWave),
-        cumulativeYield: round2(this.totalYieldDistributed * (1 - i * 0.015)),
-      });
-    }
-  }
-
-  private seedInitialEvents(): void {
-    const acc1001 = this.accounts.get('1001')!;
-    const acc1002 = this.accounts.get('1002')!;
-    const acc4020 = this.accounts.get('4020')!;
-
-    this.events.push(
-      {
-        id: `evt_${crypto.randomBytes(4).toString('hex')}`,
-        type: 'harvest',
-        timestamp: this.lastHarvestAt,
-        title: 'O(1) Global Yield Harvest Executed',
-        description:
-          'Compounded Blend v2.1 & DeFindex rewards across all CAP-0084 muxed accounts via single share-price index update.',
-        amount: 412.8,
-        asset: 'USDC',
-        txHash: randomStellarTxHash(),
-        severity: 'success',
-      },
-      {
-        id: `evt_${crypto.randomBytes(4).toString('hex')}`,
-        type: 'sweep',
-        timestamp: this.lastSweepAt,
-        title: 'Omnibus Treasury Sweep -> Blend v2.1',
-        description:
-          'Swept $245,000 idle omnibus liquidity into Blend v2.1 USDC pool after SEP-40 quorum verification (3/3 feeds healthy).',
-        amount: 245_000,
-        asset: 'USDC',
-        txHash: randomStellarTxHash(),
-        severity: 'info',
-      },
-      {
-        id: `evt_${crypto.randomBytes(4).toString('hex')}`,
-        type: 'deposit',
-        timestamp: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
-        title: 'CCTP Domain 27 Inflow Credited',
-        description: `Base Sepolia -> Stellar CctpForwarder routed $42,500 USDC to ${acc1002.label} (${acc1002.wAddress.slice(0, 12)}...).`,
-        amount: 42_500,
-        asset: 'USDC',
-        muxedId: acc1002.muxedId,
-        wAddress: acc1002.wAddress,
-        txHash: randomStellarTxHash(),
-        severity: 'success',
-      },
-      {
-        id: `evt_${crypto.randomBytes(4).toString('hex')}`,
-        type: 'account_spawned',
-        timestamp: new Date(Date.now() - 45 * 60 * 1000).toISOString(),
-        title: 'CAP-0084 Virtual Account Active ($0 Gas)',
-        description: `Zero-rent W... sub-account provisioned for ${acc4020.label} & ${acc1001.label} on shared OmnibusVault.`,
-        muxedId: acc4020.muxedId,
-        wAddress: acc4020.wAddress,
-        severity: 'info',
-      }
-    );
-  }
-
-  private buildHealthyOracle(timestamp: string): OracleStatus {
-    return {
-      healthy: true,
-      circuitBreakerTripped: false,
-      sweepsBlocked: false,
-      withdrawalsOpen: true,
-      activeAttack: null,
-      reason: 'All 3 SEP-40 oracle feeds within deviation & freshness bounds.',
-      trippedAt: null,
-      deviationBps: 4,
-      maxAllowedDeviationBps: 100,
-      spotPrice: 1.0001,
-      twapPrice: 0.9999,
-      vwapDeviationBps: 6,
-      stalenessSeconds: 5,
-      maxStalenessSeconds: 120,
-      quorumSize: 3,
-      quorumHealthy: 3,
-      feeds: [
-        {
-          name: 'Reflector Stellar DEX SEP-40',
-          source: 'CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQXOQHRGHK4D6HLP',
-          price: 0.9999,
-          deviationBps: 1,
-          maxDeviationBps: 100,
-          ageSeconds: 4,
-          maxStaleSeconds: 120,
-          healthy: true,
-        },
-        {
-          name: 'Reflector External CEX/DEX SEP-40',
-          source: 'CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63',
-          price: 1.0001,
-          deviationBps: 1,
-          maxDeviationBps: 100,
-          ageSeconds: 2,
-          maxStaleSeconds: 120,
-          healthy: true,
-        },
-        {
-          name: 'Blend TestnetV2 Pool VWAP Guard',
-          source: 'CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF',
-          price: 1.0003,
-          deviationBps: 6,
-          maxDeviationBps: 150,
-          ageSeconds: 5,
-          maxStaleSeconds: 120,
-          healthy: true,
-        },
-      ],
-      lastCheckedAt: timestamp,
-    };
-  }
-
   private recordEvent(
-    input: Omit<TreasuryEvent, 'id' | 'timestamp'> & { timestamp?: string }
+    input: Omit<TreasuryEvent, 'id' | 'timestamp' | 'simulated'> & { simulated?: false }
   ): TreasuryEvent {
     const event: TreasuryEvent = {
       id: `evt_${crypto.randomBytes(5).toString('hex')}`,
-      timestamp: input.timestamp || new Date().toISOString(),
+      timestamp: new Date().toISOString(),
+      simulated: true,
       ...input,
     };
     this.events.unshift(event);
@@ -504,8 +406,6 @@ export class TreasuryEngine extends EventEmitter {
       lastActivityAt: rec.lastActivityAt,
       depositCount: rec.depositCount,
       withdrawalCount: rec.withdrawalCount,
-      gasSavedXlm: rec.gasSavedXlm,
-      storageRentBytes: 0,
       status: rec.status,
     };
   }
@@ -608,23 +508,19 @@ export class TreasuryEngine extends EventEmitter {
     const totalIdle = this.getTotalIdleBalance();
     const totalSwept = this.getTotalSweptBalance();
     const activeAccounts = this.accounts.size;
-    const totalGasSavedXlm = round2(activeAccounts * BASE_CONTRACT_DEPLOY_SAVINGS_XLM);
     const network = this.stellar.getState();
-    const blendUsdcApy = round2(this.sleeves.get('USDC')!.liveApy);
 
     return {
+      simulated: true,
       omnibusTvl: totalTvl,
       idleLiquidity: totalIdle,
       sweptLiquidity: totalSwept,
       utilizationPct: totalTvl > 0 ? round2((totalSwept / totalTvl) * 100) : 0,
       activeAccounts,
       sharePrice: this.getCompositeSharePrice(),
-      blendApy: blendUsdcApy,
       weightedApy: this.getWeightedApy(),
       totalYieldDistributed: round2(this.totalYieldDistributed),
-      cctpInflows24h: round2(this.baseline24hCctpInflows + this.cctp.getTotal24hInflows()),
-      gasSavedXlm: totalGasSavedXlm,
-      sorobanRentBytesUsed: 0,
+      cctpInflows24h: round2(this.cctp.getTotal24hInflows()),
       sweepCount: this.sweepCount,
       harvestCount: this.harvestCount,
       lastSweepAt: this.lastSweepAt,
@@ -639,7 +535,7 @@ export class TreasuryEngine extends EventEmitter {
   }
 
   /**
-   * Instant O(1) batch spawn of 1..50 spec-compliant CAP-0084 W... virtual sub-accounts at $0 gas.
+   * Derives 1 to 50 CAP-0084 W... addresses. Nothing is written to Stellar.
    */
   public spawnAccounts(params: {
     count: number;
@@ -650,10 +546,7 @@ export class TreasuryEngine extends EventEmitter {
     spawned: VirtualAccount[];
     count: number;
     durationMs: number;
-    gasCostUsd: 0;
-    gasCostXlm: 0;
-    rentBytes: 0;
-    gasSavedXlm: number;
+    ledgerWrites: 0;
   } {
     const started = performance.now();
     const count = Math.max(1, Math.min(50, Math.floor(params.count)));
@@ -686,7 +579,6 @@ export class TreasuryEngine extends EventEmitter {
         lastActivityAt: now,
         depositCount: 0,
         withdrawalCount: 0,
-        gasSavedXlm: BASE_CONTRACT_DEPLOY_SAVINGS_XLM,
         status: 'active',
       };
       this.accounts.set(muxedId, record);
@@ -694,20 +586,19 @@ export class TreasuryEngine extends EventEmitter {
     }
 
     const durationMs = Math.max(0.1, Math.round((performance.now() - started) * 100) / 100);
-    const gasSavedXlm = round2(count * BASE_CONTRACT_DEPLOY_SAVINGS_XLM);
 
     this.recordEvent({
       type: 'account_spawned',
       title:
         count === 1
-          ? `Spawned ${spawned[0].label} ($0 Gas)`
-          : `Batch-Spawned ${count} CAP-0084 W... Accounts ($0 Gas)`,
-      description: `Provisioned ${count} real CAP-0084 muxed contract address${count > 1 ? 'es' : ''} in ${durationMs}ms with 0 Soroban ledger writes (saved ~${gasSavedXlm} XLM).`,
+          ? `Address created: ${spawned[0].label}`
+          : `${count} W... addresses created`,
+      description: 'Computed locally. Nothing was written to Stellar.',
       asset: sleeveSymbol,
       muxedId: spawned[0].muxedId,
       wAddress: spawned[0].wAddress,
       severity: 'success',
-      meta: { count, durationMs, sleeve: sleeveSymbol, gasSavedXlm },
+      meta: { count, durationMs, sleeve: sleeveSymbol },
     });
 
     this.emit('sse', {
@@ -719,28 +610,23 @@ export class TreasuryEngine extends EventEmitter {
       spawned,
       count,
       durationMs,
-      gasCostUsd: 0,
-      gasCostXlm: 0,
-      rentBytes: 0,
-      gasSavedXlm,
+      ledgerWrites: 0,
     };
   }
 
   /**
-   * Credits a CAP-0084 W... account via native Stellar transfer or CCTP rail.
+   * Simulated deposit.
    */
   public deposit(params: {
     muxedId: string;
     amount: number;
     rail: DepositRail;
-    txHash?: string;
     autoSweep?: boolean;
   }): {
     account: VirtualAccount;
     sharesMinted: number;
     sharePrice: number;
     swept: boolean;
-    txHash: string;
     note: string;
   } {
     const normalizedId = normalizeMuxedId(params.muxedId).toString(10);
@@ -753,7 +639,6 @@ export class TreasuryEngine extends EventEmitter {
 
     const sleeve = this.sleeves.get(rec.sleeve)!;
     const sharesMinted = params.amount / sleeve.sharePrice;
-    const txHash = params.txHash || randomStellarTxHash();
     const now = new Date().toISOString();
 
     rec.principal += params.amount;
@@ -773,16 +658,16 @@ export class TreasuryEngine extends EventEmitter {
     const account = this.materializeAccount(rec);
     const railLabel =
       params.rail === 'native_w'
-        ? 'Native CAP-0084 W... Transfer'
+        ? 'Simulated Stellar deposit'
         : params.rail === 'cctp_base'
-          ? 'Circle CCTP Base Sepolia -> Domain 27'
-          : 'Circle CCTP Ethereum Sepolia -> Domain 27';
+          ? 'Simulated bridge from Base Sepolia'
+          : 'Simulated bridge from Ethereum Sepolia';
 
     const note = shouldAutoSweep
       ? `Credited ${sharesMinted.toFixed(4)} vault shares and auto-swept to ${sleeve.protocol}.`
       : this.oracle.circuitBreakerTripped
-        ? `Credited ${sharesMinted.toFixed(4)} vault shares; held safely in idle ${sleeve.symbol} buffer while SEP-40 circuit breaker is tripped.`
-        : `Credited ${sharesMinted.toFixed(4)} vault shares into omnibus idle buffer (ready for O(1) sweep to ${sleeve.protocol}).`;
+        ? `Credited ${sharesMinted.toFixed(4)} vault shares; kept liquid while the breaker is tripped.`
+        : `Credited ${sharesMinted.toFixed(4)} vault shares and kept liquid until the next sweep.`;
 
     this.recordEvent({
       type: 'deposit',
@@ -792,7 +677,6 @@ export class TreasuryEngine extends EventEmitter {
       asset: rec.sleeve,
       muxedId: rec.muxedId,
       wAddress: rec.wAddress,
-      txHash,
       severity: 'success',
       meta: { rail: params.rail, sharesMinted: round6(sharesMinted), swept: shouldAutoSweep },
     });
@@ -807,14 +691,12 @@ export class TreasuryEngine extends EventEmitter {
       sharesMinted: round6(sharesMinted),
       sharePrice: round6(sleeve.sharePrice),
       swept: shouldAutoSweep,
-      txHash,
       note,
     };
   }
 
   /**
-   * Permissionless withdrawal from a W... account.
-   * ALWAYS remains open even when the SEP-40 oracle circuit breaker is tripped!
+   * Simulated withdrawal. Like the contract, it does not check the breaker.
    */
   public withdraw(params: {
     muxedId: string;
@@ -825,8 +707,6 @@ export class TreasuryEngine extends EventEmitter {
     amountWithdrawn: number;
     sharesBurned: number;
     destination: string;
-    txHash: string;
-    permissionlessExit: true;
     circuitBreakerActive: boolean;
   } {
     const normalizedId = normalizeMuxedId(params.muxedId).toString(10);
@@ -857,7 +737,7 @@ export class TreasuryEngine extends EventEmitter {
     rec.withdrawalCount += 1;
     rec.lastActivityAt = new Date().toISOString();
 
-    // Draw from idle buffer first, then unwind from Blend v2.1 / DeFindex sleeve
+    // Use liquid money first, then the sleeve
     if (sleeve.idleBalance >= actualWithdraw) {
       sleeve.idleBalance = round2(sleeve.idleBalance - actualWithdraw);
     } else {
@@ -867,23 +747,19 @@ export class TreasuryEngine extends EventEmitter {
     }
     this.recomputeSleeveBalances();
 
-    const txHash = randomStellarTxHash();
     const account = this.materializeAccount(rec);
     const circuitBreakerActive = this.oracle.circuitBreakerTripped;
 
     this.recordEvent({
       type: 'withdraw',
       title: circuitBreakerActive
-        ? `Permissionless Emergency Withdraw -$${round2(actualWithdraw).toLocaleString()}`
+        ? `Withdraw -$${round2(actualWithdraw).toLocaleString()} while tripped <- ${rec.label}`
         : `Withdraw -$${round2(actualWithdraw).toLocaleString()} <- ${rec.label}`,
-      description: circuitBreakerActive
-        ? `Executed permissionless exit to ${params.destination.slice(0, 14)}... WHILE SEP-40 circuit breaker is tripped — zero funds trapped.`
-        : `Redeemed ${sharesBurned.toFixed(4)} vault shares to ${params.destination.slice(0, 14)}... in single Soroban tx.`,
+      description: `Simulated: ${sharesBurned.toFixed(4)} shares redeemed to ${params.destination.slice(0, 14)}...`,
       amount: round2(actualWithdraw),
       asset: rec.sleeve,
       muxedId: rec.muxedId,
       wAddress: rec.wAddress,
-      txHash,
       severity: circuitBreakerActive ? 'warning' : 'info',
       meta: {
         destination: params.destination,
@@ -902,14 +778,12 @@ export class TreasuryEngine extends EventEmitter {
       amountWithdrawn: round2(actualWithdraw),
       sharesBurned: round6(sharesBurned),
       destination: params.destination,
-      txHash,
-      permissionlessExit: true,
       circuitBreakerActive,
     };
   }
 
   /**
-   * Initiates a Circle CCTP Domain 27 cross-chain bridge targeting a CAP-0084 W... account.
+   * Simulates a CCTP transfer to a W... account.
    */
   public initiateCctpTransfer(params: {
     sourceChain: CctpSourceChainKey;
@@ -937,15 +811,14 @@ export class TreasuryEngine extends EventEmitter {
       onStageUpdate: (updatedTransfer, stage: CctpStage, detail: string) => {
         this.recordEvent({
           type: 'cctp_stage',
-          title: `CCTP Domain 27: ${stage.replace(/_/g, ' ').toUpperCase()}`,
+          title: `Simulated bridge: ${stage.replace(/_/g, ' ')}`,
           description: `${updatedTransfer.accountLabel} ($${updatedTransfer.amount.toLocaleString()} USDC): ${detail}`,
           amount: updatedTransfer.amount,
           asset: 'USDC',
           muxedId: updatedTransfer.muxedId,
           wAddress: updatedTransfer.wAddress,
-          txHash: updatedTransfer.stellarTxHash || updatedTransfer.sourceTxHash,
           severity:
-            stage === 'swept_to_blend' && this.oracle.circuitBreakerTripped
+            stage === 'swept' && this.oracle.circuitBreakerTripped
               ? 'warning'
               : 'info',
           meta: { transferId: updatedTransfer.id, stage },
@@ -967,23 +840,21 @@ export class TreasuryEngine extends EventEmitter {
         });
         return {
           swept: res.swept,
-          stellarTxHash: res.txHash,
           reason: res.swept
-            ? `O(1) omnibus sweep deployed $${t.amount.toLocaleString()} USDC into Blend v2.1 at ${this.sleeves.get('USDC')!.liveApy.toFixed(2)}% APY.`
-            : `SEP-40 circuit breaker active (${this.oracle.activeAttack}) — funds minted & credited safely in idle USDC buffer; sweep paused.`,
+            ? `Simulated sweep of $${t.amount.toLocaleString()}.`
+            : 'Credited and kept liquid because the simulated breaker is tripped.',
         };
       },
     });
 
     this.recordEvent({
       type: 'cctp_initiated',
-      title: `CCTP Bridge Initiated ($${params.amount.toLocaleString()} USDC -> Domain 27)`,
-      description: `Targeting CctpForwarder (${forwarder.slice(0, 10)}...) with CAP-0084 hook_data for ${rec.label} (#${rec.muxedId}).`,
+      title: `Simulated bridge started ($${params.amount.toLocaleString()} USDC)`,
+      description: `For ${rec.label} (#${rec.muxedId}). No USDC is moved.`,
       amount: params.amount,
       asset: 'USDC',
       muxedId: rec.muxedId,
       wAddress: rec.wAddress,
-      txHash: transfer.sourceTxHash,
       severity: 'info',
       meta: {
         transferId: transfer.id,
@@ -1000,181 +871,18 @@ export class TreasuryEngine extends EventEmitter {
     return transfer;
   }
 
-  /**
-   * Simulates an oracle manipulation or depeg attack to demonstrate the SEP-40 circuit breaker.
-   */
+  /** Replaces the simulated prices and runs the contract's checks on them. */
   public simulateOracleAttack(type: OracleAttackType): OracleStatus {
-    const now = new Date().toISOString();
-
-    if (type === 'yieldblox_vwap') {
-      this.oracle = {
-        healthy: false,
-        circuitBreakerTripped: true,
-        sweepsBlocked: true,
-        withdrawalsOpen: true,
-        activeAttack: 'yieldblox_vwap',
-        reason:
-          'SEP-40 CIRCUIT BREAKER TRIPPED: YieldBlox-style thin-book VWAP manipulation detected (+342 bps spot/TWAP divergence > 150 bps max). Sweeps halted; withdrawals remain open.',
-        trippedAt: now,
-        deviationBps: 342,
-        maxAllowedDeviationBps: 150,
-        spotPrice: 1.0342,
-        twapPrice: 1.0,
-        vwapDeviationBps: 342,
-        stalenessSeconds: 6,
-        maxStalenessSeconds: 120,
-        quorumSize: 3,
-        quorumHealthy: 2,
-        feeds: [
-          {
-            name: 'Reflector SEP-40 DEX TWAP',
-            source: 'CALI2BYU2JE6WVRUFYTS6MSBNEHGJ35P4AVCZYF3B6QOE3QKOB2PLE6M',
-            price: 1.0,
-            deviationBps: 0,
-            maxDeviationBps: 100,
-            ageSeconds: 5,
-            maxStaleSeconds: 120,
-            healthy: true,
-          },
-          {
-            name: 'Pyth Network USDC/USD',
-            source: 'pyth-hermes-usdc-usd-v2',
-            price: 1.0002,
-            deviationBps: 2,
-            maxDeviationBps: 100,
-            ageSeconds: 3,
-            maxStaleSeconds: 120,
-            healthy: true,
-          },
-          {
-            name: 'Blend v2.1 Pool VWAP Guard',
-            source: 'blend-v2.1-vwap-sanity',
-            price: 1.0342,
-            deviationBps: 342,
-            maxDeviationBps: 150,
-            ageSeconds: 6,
-            maxStaleSeconds: 120,
-            healthy: false,
-          },
-        ],
-        lastCheckedAt: now,
-      };
-    } else if (type === 'depeg') {
-      this.oracle = {
-        healthy: false,
-        circuitBreakerTripped: true,
-        sweepsBlocked: true,
-        withdrawalsOpen: true,
-        activeAttack: 'depeg',
-        reason:
-          'SEP-40 CIRCUIT BREAKER TRIPPED: Stablecoin depeg detected — USDC/USD fell to $0.9640 (-360 bps > 100 bps limit). Sweeps halted; permissionless withdrawals open.',
-        trippedAt: now,
-        deviationBps: 360,
-        maxAllowedDeviationBps: 100,
-        spotPrice: 0.964,
-        twapPrice: 0.9712,
-        vwapDeviationBps: 288,
-        stalenessSeconds: 4,
-        maxStalenessSeconds: 120,
-        quorumSize: 3,
-        quorumHealthy: 0,
-        feeds: [
-          {
-            name: 'Reflector SEP-40 DEX TWAP',
-            source: 'CALI2BYU2JE6WVRUFYTS6MSBNEHGJ35P4AVCZYF3B6QOE3QKOB2PLE6M',
-            price: 0.964,
-            deviationBps: 360,
-            maxDeviationBps: 100,
-            ageSeconds: 4,
-            maxStaleSeconds: 120,
-            healthy: false,
-          },
-          {
-            name: 'Pyth Network USDC/USD',
-            source: 'pyth-hermes-usdc-usd-v2',
-            price: 0.9652,
-            deviationBps: 348,
-            maxDeviationBps: 100,
-            ageSeconds: 2,
-            maxStaleSeconds: 120,
-            healthy: false,
-          },
-          {
-            name: 'Blend v2.1 Pool VWAP Guard',
-            source: 'blend-v2.1-vwap-sanity',
-            price: 0.9685,
-            deviationBps: 315,
-            maxDeviationBps: 150,
-            ageSeconds: 4,
-            maxStaleSeconds: 120,
-            healthy: false,
-          },
-        ],
-        lastCheckedAt: now,
-      };
-    } else {
-      this.oracle = {
-        healthy: false,
-        circuitBreakerTripped: true,
-        sweepsBlocked: true,
-        withdrawalsOpen: true,
-        activeAttack: 'stale',
-        reason:
-          'SEP-40 CIRCUIT BREAKER TRIPPED: Reflector & Pyth oracle feeds stale (412s > 120s max freshness). Sweeps halted until live heartbeat recovers.',
-        trippedAt: now,
-        deviationBps: 8,
-        maxAllowedDeviationBps: 100,
-        spotPrice: 1.0,
-        twapPrice: 0.9999,
-        vwapDeviationBps: 8,
-        stalenessSeconds: 412,
-        maxStalenessSeconds: 120,
-        quorumSize: 3,
-        quorumHealthy: 1,
-        feeds: [
-          {
-            name: 'Reflector SEP-40 DEX TWAP',
-            source: 'CALI2BYU2JE6WVRUFYTS6MSBNEHGJ35P4AVCZYF3B6QOE3QKOB2PLE6M',
-            price: 1.0,
-            deviationBps: 0,
-            maxDeviationBps: 100,
-            ageSeconds: 412,
-            maxStaleSeconds: 120,
-            healthy: false,
-          },
-          {
-            name: 'Pyth Network USDC/USD',
-            source: 'pyth-hermes-usdc-usd-v2',
-            price: 0.9999,
-            deviationBps: 1,
-            maxDeviationBps: 100,
-            ageSeconds: 268,
-            maxStaleSeconds: 120,
-            healthy: false,
-          },
-          {
-            name: 'Blend v2.1 Pool VWAP Guard',
-            source: 'blend-v2.1-vwap-sanity',
-            price: 1.0002,
-            deviationBps: 8,
-            maxDeviationBps: 150,
-            ageSeconds: 9,
-            maxStaleSeconds: 120,
-            healthy: true,
-          },
-        ],
-        lastCheckedAt: now,
-      };
-    }
+    this.oracle = evaluateFeeds(...ATTACK_FEEDS[type], type);
 
     this.recordEvent({
       type: 'oracle_tripped',
-      title: `SEP-40 Circuit Breaker TRIPPED (${type})`,
+      title: `Simulated breaker tripped (${type})`,
       description: this.oracle.reason,
       severity: 'danger',
       meta: {
         attackType: type,
-        deviationBps: this.oracle.deviationBps,
+        divergenceBps: this.oracle.divergenceBps,
         stalenessSeconds: this.oracle.stalenessSeconds,
       },
     });
@@ -1184,16 +892,12 @@ export class TreasuryEngine extends EventEmitter {
   }
 
   public resetOracle(): OracleStatus {
-    const now = new Date().toISOString();
-    const prevAttack = this.oracle.activeAttack;
-    this.oracle = this.buildHealthyOracle(now);
+    this.oracle = evaluateFeeds(...HEALTHY_FEEDS, null);
 
     this.recordEvent({
       type: 'oracle_reset',
-      title: 'SEP-40 Oracle Quorum Restored',
-      description: prevAttack
-        ? `Cleared ${prevAttack} circuit breaker; 3/3 SEP-40 feeds verified healthy. Omnibus sweeps re-enabled.`
-        : 'All 3/3 SEP-40 oracle feeds confirmed healthy.',
+      title: 'Simulated prices restored',
+      description: this.oracle.reason,
       severity: 'success',
     });
 
@@ -1201,29 +905,24 @@ export class TreasuryEngine extends EventEmitter {
     return this.getOracleStatus();
   }
 
-  /**
-   * Executes O(1) omnibus sweep of idle treasury liquidity into Blend v2.1 / DeFindex.
-   * STRICTLY BLOCKED when the SEP-40 oracle circuit breaker is tripped!
-   */
+  /** Simulated sweep. Refused while the breaker is tripped. */
   public sweep(): {
     sweptAmount: number;
     sleevesSwept: Array<{ symbol: AssetSleeveSymbol; amount: number; protocol: string }>;
-    txHash: string;
     sweepCount: number;
-    complexity: 'O(1)';
   } {
     if (this.oracle.circuitBreakerTripped) {
       this.recordEvent({
         type: 'oracle_tripped',
-        title: 'Omnibus Sweep BLOCKED by SEP-40 Guard',
-        description: `Refused sweep into Blend v2.1: ${this.oracle.reason}`,
+        title: 'Simulated sweep refused',
+        description: this.oracle.reason,
         severity: 'danger',
         meta: { blocked: true, attackType: this.oracle.activeAttack },
       });
 
       throw Object.assign(
         new Error(
-          `Sweep blocked by SEP-40 Oracle Circuit Breaker (${this.oracle.activeAttack}): ${this.oracle.reason}`
+          `Sweep refused. ${this.oracle.reason}`
         ),
         {
           statusCode: 423,
@@ -1255,7 +954,6 @@ export class TreasuryEngine extends EventEmitter {
     }
 
     totalSwept = round2(totalSwept);
-    const txHash = randomStellarTxHash();
     this.sweepCount += 1;
     this.lastSweepAt = new Date().toISOString();
 
@@ -1263,17 +961,13 @@ export class TreasuryEngine extends EventEmitter {
       type: 'sweep',
       title:
         totalSwept > 0
-          ? `O(1) Omnibus Sweep: $${totalSwept.toLocaleString()} -> Blend v2.1`
-          : 'O(1) Omnibus Sweep Checked (100% Already Deployed)',
-      description:
-        totalSwept > 0
-          ? `Swept idle funds across ${sleevesSwept.length} sleeve(s) in a single Soroban tx after SEP-40 quorum check.`
-          : 'All omnibus vault liquidity is already earning yield in Blend v2.1 & DeFindex sleeves.',
+          ? `Simulated sweep: $${totalSwept.toLocaleString()}`
+          : 'Simulated sweep: nothing to move',
+      description: 'Idle sample balances moved to the sample sleeves.',
       amount: totalSwept,
       asset: 'USDC',
-      txHash,
       severity: 'success',
-      meta: { sleevesSwept, complexity: 'O(1)' },
+      meta: { sleevesSwept },
     });
 
     this.emit('sse', {
@@ -1284,30 +978,22 @@ export class TreasuryEngine extends EventEmitter {
     return {
       sweptAmount: totalSwept,
       sleevesSwept,
-      txHash,
       sweepCount: this.sweepCount,
-      complexity: 'O(1)',
     };
   }
 
-  /**
-   * O(1) global yield harvest: updates sharePrice across every sleeve so all W... accounts
-   * receive proportional Blend v2.1 / DeFindex yield simultaneously with zero per-account loops.
-   */
+  /** Adds six hours of sample yield by raising each sleeve's share price once. */
   public harvest(): {
     harvestedYield: number;
     accountsCredited: number;
     newSharePrice: number;
-    txHash: string;
     harvestCount: number;
-    complexity: 'O(1)';
   } {
     let totalHarvested = 0;
 
     for (const sleeve of this.sleeves.values()) {
       const deployed = sleeve.sweptBalance;
       if (deployed <= 0) continue;
-      // Harvest ~6 hours of accrued protocol yield + Blend backstop rewards
       const yieldAmt = (deployed * (sleeve.liveApy / 100)) * (6 / 8760);
       let totalShares = 0;
       for (const acc of this.accounts.values()) {
@@ -1326,22 +1012,19 @@ export class TreasuryEngine extends EventEmitter {
     this.totalYieldDistributed = round2(this.totalYieldDistributed + totalHarvested);
     this.harvestCount += 1;
     this.lastHarvestAt = new Date().toISOString();
-    const txHash = randomStellarTxHash();
 
     this.appendHistoryPoint();
 
     this.recordEvent({
       type: 'harvest',
-      title: `O(1) Yield Harvest: +$${totalHarvested.toLocaleString()} Distributed`,
-      description: `Indexed Blend v2.1 & DeFindex rewards across all ${this.accounts.size} W... accounts in a single share-price update (0 per-account gas).`,
+      title: `Simulated harvest: +$${totalHarvested.toLocaleString()}`,
+      description: 'Six hours of sample yield added through the share price.',
       amount: totalHarvested,
       asset: 'USDC',
-      txHash,
       severity: 'success',
       meta: {
         accountsCredited: this.accounts.size,
         newSharePrice: this.getCompositeSharePrice(),
-        complexity: 'O(1)',
       },
     });
 
@@ -1354,9 +1037,7 @@ export class TreasuryEngine extends EventEmitter {
       harvestedYield: totalHarvested,
       accountsCredited: this.accounts.size,
       newSharePrice: this.getCompositeSharePrice(),
-      txHash,
       harvestCount: this.harvestCount,
-      complexity: 'O(1)',
     };
   }
 
@@ -1376,7 +1057,7 @@ export class TreasuryEngine extends EventEmitter {
   }
 
   /**
-   * Starts the 1-second continuous share-price & yield accrual loop for live SSE streaming.
+   * Once a second, adds one second of sample yield and sends the totals to SSE clients.
    */
   public startTickLoop(): void {
     if (this.tickTimer) return;
@@ -1386,16 +1067,9 @@ export class TreasuryEngine extends EventEmitter {
       let tickYield = 0;
 
       for (const sleeve of this.sleeves.values()) {
-        // Realistic Blend v2.1 / DeFindex APY gentle drift (+/- 0.08%)
-        const wave = Math.sin(this.tickCounter * 0.15 + sleeve.baseApy) * 0.06;
-        sleeve.liveApy = round2(Math.max(1.5, sleeve.baseApy + wave));
-
-        // Continuous per-second compounding on swept balance
-        // Scaled slightly (x12 demo visibility factor on micro-cents so live counters visibly tick each second while keeping APY truthful)
-        const perSecRate = (sleeve.liveApy / 100) / (365 * 24 * 3600);
-        const visualMultiplier = 12;
+        const perSecRate = sleeve.liveApy / 100 / (365 * 24 * 3600);
         if (sleeve.sweptBalance > 0) {
-          const delta = sleeve.sweptBalance * perSecRate * visualMultiplier;
+          const delta = sleeve.sweptBalance * perSecRate;
           let totalShares = 0;
           for (const acc of this.accounts.values()) {
             if (acc.sleeve === sleeve.symbol) {
@@ -1414,18 +1088,7 @@ export class TreasuryEngine extends EventEmitter {
         this.totalYieldDistributed += tickYield;
       }
 
-      // Update oracle freshness counters
       this.oracle.lastCheckedAt = nowIso;
-      if (this.oracle.activeAttack === 'stale') {
-        this.oracle.stalenessSeconds += 1;
-        this.oracle.feeds[0].ageSeconds += 1;
-        this.oracle.feeds[1].ageSeconds += 1;
-      } else if (!this.oracle.circuitBreakerTripped) {
-        this.oracle.stalenessSeconds = (this.tickCounter % 8) + 2;
-        this.oracle.feeds[0].ageSeconds = (this.tickCounter % 6) + 2;
-        this.oracle.feeds[1].ageSeconds = (this.tickCounter % 4) + 1;
-        this.oracle.feeds[2].ageSeconds = (this.tickCounter % 7) + 2;
-      }
 
       if (this.tickCounter % 15 === 0) {
         this.appendHistoryPoint();
@@ -1435,12 +1098,12 @@ export class TreasuryEngine extends EventEmitter {
       this.emit('sse', {
         event: 'tick',
         data: {
+          simulated: true,
           timestamp: nowIso,
           omnibusTvl: this.getTotalTvl(),
           idleLiquidity: this.getTotalIdleBalance(),
           sweptLiquidity: this.getTotalSweptBalance(),
           sharePrice: this.getCompositeSharePrice(),
-          blendApy: round2(this.sleeves.get('USDC')!.liveApy),
           weightedApy: this.getWeightedApy(),
           totalYieldDistributed: round2(this.totalYieldDistributed),
           activeAccounts: this.accounts.size,

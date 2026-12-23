@@ -1,14 +1,9 @@
-export type NavViewId =
-  | 'overview'
-  | 'factory'
-  | 'cctp'
-  | 'yield'
-  | 'oracle'
-  | 'inspector';
+export type NavViewId = 'overview' | 'factory' | 'cctp' | 'yield' | 'oracle' | 'inspector';
 
+/** `testnet` shows and signs real Stellar Testnet state. `sandbox` is a local simulation. */
 export type NetworkMode = 'sandbox' | 'testnet';
 
-export type WalletProvider = 'varial' | 'testnet-burner' | 'metamask-stellar' | 'demo';
+export type WalletProvider = 'varial' | 'testnet-burner';
 
 export type AssetSymbol = 'USDC' | 'USDT0' | 'YLDS' | 'MGUSD';
 
@@ -16,153 +11,91 @@ export interface WalletState {
   connected: boolean;
   provider: WalletProvider | null;
   publicKey: string | null;
-  network: string;
-  networkPassphrase: string;
-  xlmBalance: number;
-  usdcBalance: number;
+  /** null while the balance is unknown. */
+  xlmBalance: number | null;
   varialDetected: boolean;
   connecting: boolean;
   error: string | null;
 }
 
-export interface VirtualAccount {
-  id: string;
-  /** Unsigned 64-bit mux identifier as decimal string */
+/** A Testnet account created in this browser. Its balance and owner are read from the vault. */
+export interface TestnetAccount {
+  /** Unsigned 64-bit ID as a decimal string. */
   muxId: string;
-  /** Real CAP-0084 69-char W... StrKey muxed contract address */
   wAddress: string;
-  /** Underlying Omnibus Vault Contract ID (C...) */
-  contractId: string;
+  label: string;
+  createdAt: string | null;
+}
+
+/** A sample account of the simulation. */
+export interface SandboxAccount {
+  muxId: string;
+  wAddress: string;
   label: string;
   customerRef: string;
   asset: AssetSymbol;
-  principalUsdc: number;
-  /** Vault shares owned in Omnibus share-index accounting */
   shares: number;
-  accruedYieldUsdc: number;
-  totalValueUsdc: number;
+  /** Deposits minus withdrawals, in USD. */
+  netDeposits: number;
   createdAt: string;
-  lastActivityAt: string;
-  status: 'active' | 'sweeping' | 'idle';
-  depositCount: number;
-  sourceChannel: 'native-stellar' | 'cctp-base' | 'batch-factory';
-  deployCostUsd: number;
 }
 
-export type CctpStage = 'burn' | 'attestation' | 'forwarder' | 'swept';
+export type SourceChain = 'Base Sepolia' | 'Ethereum Sepolia' | 'Arbitrum Sepolia';
+export type CctpStage = 'burn' | 'attestation' | 'forwarder' | 'credited';
 
-export interface CctpTransfer {
+/** A simulated transfer. It has no transaction hashes because nothing is sent. */
+export interface SimulatedTransfer {
   id: string;
-  sourceChain: 'Base Sepolia' | 'Ethereum Sepolia' | 'Arbitrum Sepolia';
-  sourceDomain: number;
-  destDomain: number;
-  txHashBase: string;
-  irisAttestationId: string;
-  stellarTxHash: string | null;
+  sourceChain: SourceChain;
   recipientMuxId: string;
-  recipientWAddress: string;
   recipientLabel: string;
-  amountUsdc: number;
+  amountUsd: number;
   stage: CctpStage;
-  progress: number;
   createdAt: string;
-  completedAt: string | null;
-  feeUsd: number;
-  hookPayloadHex: string;
 }
 
 export interface YieldSleeve {
-  id: string;
   symbol: AssetSymbol;
-  name: string;
-  protocol: string;
-  apyBps: number;
-  allocationPct: number;
-  deployedUsdc: number;
-  liquidityBufferUsdc: number;
-  shareIndex: number;
-  riskTier: 'Institutional Grade A' | 'Sovereign T-Bill' | 'Overcollateralized Pool' | 'Omnichain Reserve';
-  contractId: string;
-  utilizationPct: number;
-}
-
-export interface OracleFeed {
-  id: string;
-  provider: 'Reflector' | 'RedStone' | 'Pyth';
-  pair: string;
-  priceUsd: number;
-  referenceUsd: number;
-  deviationBps: number;
-  updatedAt: string;
-  stalenessSec: number;
-  status: 'healthy' | 'warning' | 'tripped';
+  title: string;
+  description: string;
+  apyPct: number;
   weightPct: number;
-  contractAddress: string;
-}
-
-export interface OracleTelemetryPoint {
-  time: string;
-  reflector: number;
-  redstone: number;
-  pyth: number;
-  deviationBps: number;
-}
-
-export interface OracleState {
-  circuitBreakerTripped: boolean;
-  maxDeviationBps: number;
-  currentDeviationBps: number;
-  feeds: OracleFeed[];
-  attackActive: boolean;
-  attackScenario: string | null;
-  trippedAt: string | null;
-  sweepsHalted: boolean;
-  withdrawalsOpen: boolean;
-  lastCheckAt: string;
-  protectedCapitalUsdc: number;
-  telemetry: OracleTelemetryPoint[];
 }
 
 export type SettlementEventType =
-  | 'spawn'
   | 'deposit'
   | 'withdraw'
-  | 'cctp_inbound'
+  | 'fund'
+  | 'spawn'
+  | 'bridge'
   | 'sweep'
   | 'harvest'
   | 'oracle_trip'
   | 'oracle_reset';
 
-export interface SettlementEvent {
+interface EventBase {
   id: string;
   timestamp: string;
   type: SettlementEventType;
   title: string;
-  subtitle: string;
-  amountUsdc?: number;
-  wAddress?: string;
   muxId?: string;
-  txHash: string;
-  network: NetworkMode;
-  status: 'finalized' | 'pending' | 'blocked';
 }
 
-export interface YieldHistoryPoint {
-  label: string;
-  timestamp: string;
-  tvlUsdc: number;
-  deployedUsdc: number;
-  yieldAccruedUsdc: number;
-  shareIndex: number;
-  apyPct: number;
+/** Only created after Stellar Testnet confirmed the transaction. */
+export interface LiveEvent extends EventBase {
+  txHash: string;
+  ledger: number;
+  amountXlm?: number;
+}
+
+/** Has no hash, so the interface cannot link it to an explorer. */
+export interface SandboxEvent extends EventBase {
+  amountUsd?: number;
+  blocked?: boolean;
 }
 
 export interface ProtocolConfig {
-  network: NetworkMode;
   rpcUrl: string;
-  horizonUrl: string;
-  apiBaseUrl: string;
-  protocolVersion: number;
   omnibusVaultId: string;
   cctpForwarderId: string;
   cctpTokenMessengerMinterId: string;
@@ -177,7 +110,6 @@ export interface ProtocolConfig {
   baseSepoliaTokenMessengerV2: string;
   baseSepoliaUsdc: string;
   stellarExpertBase: string;
-  baseSepoliaDomain: number;
   stellarDomain: number;
 }
 

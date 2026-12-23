@@ -264,16 +264,21 @@ impl YieldAdapterContract {
             return Err(YieldAdapterError::InsufficientBalance);
         }
 
-        let yield_paid = if amount <= accrued_yield {
-            amount
-        } else {
-            accrued_yield
-        };
-        let principal_paid = amount - yield_paid;
-
         let asset = get_asset(&env);
         let self_addr = env.current_contract_address();
         let blend_live: bool = store.get(&DataKey::BlendLive).unwrap_or(false);
+        let yield_reserve: i128 = store.get(&DataKey::YieldReserve).unwrap_or(0);
+
+        // Pay yield first, but in reserve mode only as much as the reserve really holds.
+        // The rest comes from principal, so an empty reserve never blocks principal exits.
+        let mut yield_paid = amount.min(accrued_yield);
+        if !blend_live {
+            yield_paid = yield_paid.min(yield_reserve);
+        }
+        let principal_paid = amount - yield_paid;
+        if principal_paid > principal {
+            return Err(YieldAdapterError::InsufficientYieldReserve);
+        }
 
         if blend_live {
             let target_pool: Address = store.get(&DataKey::TargetPool).unwrap();
@@ -299,15 +304,8 @@ impl YieldAdapterContract {
                 &requests,
             );
         } else {
-            let yield_reserve: i128 = store.get(&DataKey::YieldReserve).unwrap_or(0);
-            let token_client = token::Client::new(&env, &asset);
-            let balance = token_client.balance(&self_addr);
-            if yield_paid > yield_reserve || amount > balance {
-                return Err(YieldAdapterError::InsufficientYieldReserve);
-            }
-
             store.set(&DataKey::YieldReserve, &(yield_reserve - yield_paid));
-            token_client.transfer(&self_addr, &to, &amount);
+            token::Client::new(&env, &asset).transfer(&self_addr, &to, &amount);
         }
 
         store.set(&DataKey::AccruedYield, &(accrued_yield - yield_paid));
@@ -325,7 +323,12 @@ impl YieldAdapterContract {
         Ok(amount)
     }
 
-    /// Realize accrued yield and return the net yield earned since the previous harvest.
+    /// Realize accrued yield and return the net yield credited by this harvest.
+    ///
+    /// Only yield that can actually be paid is credited: in reserve mode, the amount is
+    /// capped by the funded reserve and the remainder stays pending until the reserve is
+    /// topped up. In Blend mode nothing is credited, because the pool's real earnings are
+    /// not measured yet and the fixed `apy_bps` estimate is not money the pool owes us.
     /// Only callable with authorization from the registered `vault`.
     pub fn harvest(env: Env) -> Result<i128, YieldAdapterError> {
         require_initialized(&env)?;
@@ -336,11 +339,23 @@ impl YieldAdapterContract {
 
         let store = env.storage().instance();
         let now = env.ledger().timestamp();
-        let net_yield: i128 = store.get(&DataKey::UnharvestedYield).unwrap_or(0);
+        let unharvested: i128 = store.get(&DataKey::UnharvestedYield).unwrap_or(0);
         let principal: i128 = store.get(&DataKey::Principal).unwrap_or(0);
         let accrued_yield: i128 = store.get(&DataKey::AccruedYield).unwrap_or(0);
+        let yield_reserve: i128 = store.get(&DataKey::YieldReserve).unwrap_or(0);
+        let blend_live: bool = store.get(&DataKey::BlendLive).unwrap_or(false);
 
-        store.set(&DataKey::UnharvestedYield, &0i128);
+        // Yield already credited to the vault but not yet paid out is
+        // `accrued_yield - unharvested`; the reserve must cover that first.
+        let net_yield = if blend_live {
+            0
+        } else {
+            unharvested
+                .min(yield_reserve - (accrued_yield - unharvested))
+                .max(0)
+        };
+
+        store.set(&DataKey::UnharvestedYield, &(unharvested - net_yield));
         store.set(&DataKey::LastHarvestTs, &now);
 
         StrategyHarvested {
@@ -443,6 +458,8 @@ impl YieldAdapterContract {
     }
 
     /// Admin-gated toggle between deterministic Testnet reserve mode and live Blend v2.1 pool forwarding.
+    /// Refused while principal is deployed: existing funds are not migrated between modes,
+    /// so switching would make withdrawals look for them in the wrong place.
     pub fn set_blend_mode(
         env: Env,
         enabled: bool,
@@ -453,6 +470,10 @@ impl YieldAdapterContract {
         admin.require_auth();
 
         let store = env.storage().instance();
+        let principal: i128 = store.get(&DataKey::Principal).unwrap_or(0);
+        if principal > 0 {
+            return Err(YieldAdapterError::InvalidConfig);
+        }
         store.set(&DataKey::BlendLive, &enabled);
         store.set(&DataKey::UseSupplyCollateral, &use_supply_collateral);
         bump_instance(&env);

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { StrKey, xdr, scValToNative } from '@stellar/stellar-sdk';
+import { Address, StrKey, xdr, scValToNative } from '@stellar/stellar-sdk';
 import { deterministicContractIdFromSeed } from '../lib/muxedAddress.js';
 import type { StellarNetworkState } from '../types.js';
 
@@ -17,6 +17,7 @@ const DEFAULT_CCTP_FORWARDER =
 const DEFAULT_USDC_SAC =
   process.env.TESTNET_USDC_SAC ||
   'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA';
+const DEFAULT_XLM_SAC = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC';
 
 // Spec-valid deterministic Soroban C... contract IDs used when config/deployments.json
 // does not yet contain live deployed Testnet contract IDs.
@@ -52,7 +53,7 @@ export interface OnChainMuxedTransfer {
   from: string;
   to: string;
   toMuxedId: string | null;
-  amountUsdc: number;
+  amountXlm: number;
   timestamp: string;
 }
 
@@ -79,7 +80,6 @@ export class StellarService {
   private seenEventIds = new Set<string>();
   private eventListeners = new Set<OnChainEventListener>();
   private contractChangeListeners = new Set<VaultContractChangedListener>();
-  private onChainUsdcBalance: number | null = null;
   private inFlightPoll: Promise<StellarNetworkState> | null = null;
 
   constructor() {
@@ -89,7 +89,7 @@ export class StellarService {
 
     this.state = {
       connected: false,
-      mode: 'hybrid-sandbox',
+      mode: 'simulation',
       rpcUrl: DEFAULT_RPC_URL,
       networkPassphrase: DEFAULT_PASSPHRASE,
       latestLedger: null,
@@ -101,6 +101,7 @@ export class StellarService {
       oracleGuardContractId: FALLBACK_ORACLE_CONTRACT_ID,
       cctpForwarderContractId: DEFAULT_CCTP_FORWARDER,
       usdcSacContractId: DEFAULT_USDC_SAC,
+      xlmSacContractId: DEFAULT_XLM_SAC,
       onChainEventsObserved: 0,
     };
 
@@ -127,10 +128,6 @@ export class StellarService {
 
   public getCctpForwarderContractId(): string {
     return this.state.cctpForwarderContractId;
-  }
-
-  public getOnChainUsdcBalance(): number | null {
-    return this.onChainUsdcBalance;
   }
 
   public loadDeploymentsIfUpdated(): boolean {
@@ -165,6 +162,8 @@ export class StellarService {
       if (raw.rpcUrl) this.state.rpcUrl = raw.rpcUrl;
       if (raw.networkPassphrase) this.state.networkPassphrase = raw.networkPassphrase;
       if (liveForwarder) this.state.cctpForwarderContractId = liveForwarder;
+      const liveXlm = extractContractId(raw.externalContracts?.nativeXlmSac);
+      if (liveXlm) this.state.xlmSacContractId = liveXlm;
       if (liveUsdc) this.state.usdcSacContractId = liveUsdc;
       if (liveOracle) this.state.oracleGuardContractId = liveOracle;
 
@@ -175,7 +174,6 @@ export class StellarService {
         this.state.deploymentsLoaded = false;
       }
 
-      this.updateMode();
 
       if (liveVault && liveVault !== prevVault) {
         for (const cb of this.contractChangeListeners) {
@@ -186,13 +184,6 @@ export class StellarService {
     } catch {
       return false;
     }
-  }
-
-  private updateMode(): void {
-    this.state.mode =
-      this.state.connected && this.state.deploymentsLoaded
-        ? 'testnet'
-        : 'hybrid-sandbox';
   }
 
   private async rpcCall<T>(method: string, params?: unknown): Promise<T> {
@@ -264,7 +255,6 @@ export class StellarService {
       this.state.rpcLatencyMs = Date.now() - started;
       this.state.lastPolledAt = new Date().toISOString();
       this.state.error = undefined;
-      this.updateMode();
 
       // Poll SAC transfer events when live vault contract is deployed
       if (this.state.deploymentsLoaded && health.latestLedger > 10) {
@@ -275,13 +265,12 @@ export class StellarService {
       this.state.rpcLatencyMs = Date.now() - started;
       this.state.lastPolledAt = new Date().toISOString();
       this.state.error = err instanceof Error ? err.message : 'Testnet RPC unreachable';
-      this.updateMode();
     }
     return this.getState();
   }
 
   /**
-   * Polls Soroban RPC getEvents for Testnet USDC SAC transfer events carrying `to_muxed_id`.
+   * Reads Testnet XLM transfers to the deployed vault. The vault's asset is XLM.
    */
   private async pollSacMuxedTransferEvents(latestLedger: number): Promise<void> {
     try {
@@ -291,6 +280,8 @@ export class StellarService {
           : Math.max(1, latestLedger - 50);
 
       const transferTopicXdr = xdr.ScVal.scvSymbol('transfer').toXDR('base64');
+
+      const vaultTopicXdr = Address.fromString(this.state.vaultContractId).toScVal().toXDR('base64');
 
       const res = await this.rpcCall<{
         events?: Array<{
@@ -307,8 +298,8 @@ export class StellarService {
         filters: [
           {
             type: 'contract',
-            contractIds: [this.state.usdcSacContractId],
-            topics: [[transferTopicXdr, '*', '*', '*']],
+            contractIds: [this.state.xlmSacContractId],
+            topics: [[transferTopicXdr, '*', vaultTopicXdr, '*']],
           },
         ],
         pagination: { limit: 25 },
@@ -330,7 +321,6 @@ export class StellarService {
           const fromAddr = String(decodedTopics[1] ?? '');
           const toAddr = String(decodedTopics[2] ?? '');
 
-          // Check if transfer targets our deployed vault contract or includes to_muxed_id map field
           let amountRaw = 0n;
           let toMuxedId: string | null = null;
 
@@ -346,7 +336,7 @@ export class StellarService {
             }
           }
 
-          if (toAddr === this.state.vaultContractId || toMuxedId !== null) {
+          if (toAddr === this.state.vaultContractId) {
             this.state.onChainEventsObserved += 1;
             const parsed: OnChainMuxedTransfer = {
               txHash: ev.txHash,
@@ -355,7 +345,7 @@ export class StellarService {
               from: fromAddr,
               to: toAddr,
               toMuxedId,
-              amountUsdc: Number(amountRaw) / 1e7, // Stellar SAC USDC uses 7 decimals
+              amountXlm: Number(amountRaw) / 1e7,
               timestamp: ev.ledgerClosedAt || new Date().toISOString(),
             };
             for (const listener of this.eventListeners) {

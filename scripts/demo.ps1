@@ -31,7 +31,7 @@ Write-Header "MuxSweep -- Stellar Testnet Institutional Treasury Demo"
 
 # 1. Verify Node.js & npm
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-  Write-Error "Node.js is required (>= 18). Install from https://nodejs.org/"
+  Write-Error "Node.js is required (>= 22.12). Install from https://nodejs.org/"
   exit 1
 }
 $nodeVer = (& node -v).Trim()

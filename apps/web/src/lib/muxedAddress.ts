@@ -119,11 +119,6 @@ export function encodeContractId(contractHash: Uint8Array): string {
   return base32Encode(full);
 }
 
-export function deriveContractIdFromHex(hex32: string): string {
-  const bytes = hexToBytes(hex32.padEnd(64, '0').slice(0, 64));
-  return encodeContractId(bytes);
-}
-
 export function decodeContractId(contractId: string): Uint8Array {
   const raw = base32Decode(contractId);
   if (raw.length !== 35) {
@@ -275,37 +270,18 @@ export function isValidMuxedContractAddress(wAddress: string): boolean {
   return inspectMuxedContractAddress(wAddress).valid;
 }
 
-/**
- * Verified Live Stellar Testnet Protocol 30 & Base Sepolia Contract Addresses
- */
-export const DEFAULT_CONTRACT_IDS = {
-  // MuxSweep Omnibus Vault — LIVE DEPLOYED on Stellar Testnet (Protocol 30)
-  omnibusVault: 'CDB5IP375SZW4WP63RIVJ2WENIAEQ5PCRENGKJ33KQSKMWRFZFPGIC7A',
-  // Verified Live Circle CCTP Domain 27 Testnet Contracts
+/** External Testnet contracts. MuxSweep's own contract IDs come from `./deployment`. */
+export const EXTERNAL_CONTRACT_IDS = {
+  // Circle CCTP on Stellar Testnet (Domain 27)
   cctpForwarder: 'CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ',
   cctpTokenMessengerMinter: 'CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP',
   cctpMessageTransmitter: 'CBJ6MTCKKZG73PMDZCJMSFRD7DQEMI4FKDH7CGDSV4W6FHCRBCQAVVJY',
-  // MuxSweep Yield Adapter (LIVE DEPLOYED) + Blend TestnetV2 Pool
-  yieldAdapter: 'CB4W7H2HEU5HLBM4PPWI4DWMKPTBIAPVZTGFYCNPIIJSX3L4H7HFKVVK',
   blendTestnetPool: 'CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF',
-  // MuxSweep SEP-40 Oracle Guard (LIVE DEPLOYED) + Reflector Testnet Oracles
-  oracleGuard: 'CCEFPVZSV7P2UW5U2BP4F4SBAZJJJKVQ6HILA43CJBSJILBTDLVU4N2F',
   reflectorExternalOracle: 'CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63',
   reflectorDexOracle: 'CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQXOQHRGHK4D6HLP',
-  // Verified Live Testnet Asset SACs
   usdcAsset: 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA',
   xlmAsset: 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
-  // Base Sepolia (Domain 6) Verified EVM Addresses
+  // Base Sepolia (Domain 6)
   baseSepoliaTokenMessengerV2: '0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA',
   baseSepoliaUsdc: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
-  // Secondary Yield Sleeve Placeholders
-  usdt0Sleeve: deriveContractIdFromHex(
-    '4d7578537765657055534454304f6d6e69636861696e536c6565766500000006'
-  ),
-  yldsSleeve: deriveContractIdFromHex(
-    '4d75785377656570594c44535257415472656173757279536c65657665000007'
-  ),
-  mgusdSleeve: deriveContractIdFromHex(
-    '4d757853776565704d4755534452657365727665536c65657665000000000008'
-  ),
 } as const;

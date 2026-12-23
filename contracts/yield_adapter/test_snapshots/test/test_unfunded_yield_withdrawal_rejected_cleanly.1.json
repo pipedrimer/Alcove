@@ -117,6 +117,21 @@
     ],
     [],
     [],
+    [
+      [
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM",
+              "function_name": "harvest",
+              "args": []
+            }
+          },
+          "sub_invocations": []
+        }
+      ]
+    ],
     []
   ],
   "ledger": {
@@ -160,6 +175,26 @@
               "key": {
                 "ledger_key_nonce": {
                   "nonce": "801925984706572462"
+                }
+              },
+              "durability": "temporary",
+              "val": "void"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 6311999
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
+              "key": {
+                "ledger_key_nonce": {
+                  "nonce": "4270020994084947596"
                 }
               },
               "durability": "temporary",
@@ -277,7 +312,7 @@
                         ]
                       },
                       "val": {
-                        "i128": "0"
+                        "i128": "645000000000"
                       }
                     },
                     {
@@ -349,7 +384,7 @@
                         ]
                       },
                       "val": {
-                        "u64": "1770000000"
+                        "u64": "1801536000"
                       }
                     },
                     {
@@ -361,7 +396,7 @@
                         ]
                       },
                       "val": {
-                        "u64": "1770000000"
+                        "u64": "1801536000"
                       }
                     },
                     {
@@ -397,7 +432,7 @@
                         ]
                       },
                       "val": {
-                        "i128": "0"
+                        "i128": "645000000000"
                       }
                     },
                     {

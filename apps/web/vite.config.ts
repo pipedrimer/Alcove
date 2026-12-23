@@ -7,12 +7,8 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: false,
-    proxy: {
-      '/api': {
-        target: 'http://localhost:4001',
-        changeOrigin: true,
-      },
-    },
+    // The app imports config/deployments.json from the repository root.
+    fs: { allow: ['../..'] },
   },
   define: {
     global: 'globalThis',
@@ -26,7 +22,6 @@ export default defineConfig({
         manualChunks: {
           stellar: ['@stellar/stellar-sdk'],
           charts: ['recharts'],
-          motion: ['gsap', '@gsap/react'],
         },
       },
     },

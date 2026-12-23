@@ -242,6 +242,9 @@ fn test_unfunded_yield_withdrawal_rejected_cleanly() {
     let res = f.adapter.try_withdraw(&f.vault, &total);
     assert_eq!(res, Err(Ok(YieldAdapterError::InsufficientYieldReserve)));
 
+    // Harvest credits nothing that could not be paid out
+    assert_eq!(f.adapter.harvest(), 0);
+
     // Trying to withdraw more than total managed returns InsufficientBalance
     let over = f.adapter.try_withdraw(&f.vault, &(total + 1));
     assert_eq!(over, Err(Ok(YieldAdapterError::InsufficientBalance)));
@@ -254,6 +257,8 @@ fn test_apy_update_checkpoints_prior_accrual() {
     let start_ts = f.env.ledger().timestamp();
 
     let deposit_amt: i128 = 100_000 * 10_000_000;
+    f.adapter
+        .fund_yield_reserve(&f.funder, &(10_000 * 10_000_000));
     f.adapter.deposit(&f.vault, &deposit_amt);
 
     // Half year at 10% APY -> 5,000 USDC
@@ -398,4 +403,72 @@ fn test_double_initialize_and_invalid_amount_rejected() {
         f.adapter.try_fund_yield_reserve(&f.funder, &0),
         Err(Ok(YieldAdapterError::InvalidAmount))
     );
+}
+
+#[test]
+fn test_principal_can_exit_when_yield_exceeds_the_reserve() {
+    let env = Env::default();
+    let f = setup(&env, 1_000); // 10% APY
+    let start_ts = f.env.ledger().timestamp();
+    let usdc: i128 = 10_000_000;
+    let before = f.token.balance(&f.vault);
+
+    // Reserve covers only 2,000 of the 10,000 USDC that will accrue
+    f.adapter.fund_yield_reserve(&f.funder, &(2_000 * usdc));
+    f.adapter.deposit(&f.vault, &(100_000 * usdc));
+    f.env
+        .ledger()
+        .set_timestamp(start_ts + SECONDS_PER_YEAR as u64);
+
+    // Only the funded part is credited, and only once
+    assert_eq!(f.adapter.harvest(), 2_000 * usdc);
+    assert_eq!(f.adapter.harvest(), 0);
+
+    // Everything credited so far (principal + funded yield) can leave
+    f.adapter.withdraw(&f.vault, &(60_000 * usdc));
+    f.adapter.withdraw(&f.vault, &(42_000 * usdc));
+    assert_eq!(f.token.balance(&f.vault), before + 2_000 * usdc);
+
+    // Topping the reserve up releases the yield that was still pending
+    f.adapter.fund_yield_reserve(&f.funder, &(8_000 * usdc));
+    assert_eq!(f.adapter.harvest(), 8_000 * usdc);
+    f.adapter.withdraw(&f.vault, &(8_000 * usdc));
+    assert_eq!(f.token.balance(&f.vault), before + 10_000 * usdc);
+    assert_eq!(f.adapter.total_managed_assets(), 0);
+}
+
+#[test]
+fn test_harvest_stays_backed_after_withdrawing_unharvested_yield() {
+    let env = Env::default();
+    let f = setup(&env, 1_000);
+    let start_ts = f.env.ledger().timestamp();
+    let usdc: i128 = 10_000_000;
+
+    f.adapter.fund_yield_reserve(&f.funder, &(10_000 * usdc));
+    f.adapter.deposit(&f.vault, &(100_000 * usdc));
+    f.env
+        .ledger()
+        .set_timestamp(start_ts + SECONDS_PER_YEAR as u64);
+
+    // The vault redeems principal before harvesting; the adapter pays it out of yield
+    f.adapter.withdraw(&f.vault, &(4_000 * usdc));
+    assert_eq!(f.adapter.harvest(), 10_000 * usdc);
+
+    // 100,000 - 4,000 + 10,000 is owed, and all of it is payable
+    assert_eq!(f.adapter.total_managed_assets(), 106_000 * usdc);
+    f.adapter.withdraw(&f.vault, &(106_000 * usdc));
+    assert_eq!(f.adapter.total_managed_assets(), 0);
+}
+
+#[test]
+fn test_blend_mode_cannot_change_while_funds_are_deployed() {
+    let env = Env::default();
+    let f = setup(&env, 645);
+    f.adapter.deposit(&f.vault, &1_000);
+    assert_eq!(
+        f.adapter.try_set_blend_mode(&true, &true),
+        Err(Ok(YieldAdapterError::InvalidConfig))
+    );
+    f.adapter.withdraw(&f.vault, &1_000);
+    f.adapter.set_blend_mode(&true, &true);
 }

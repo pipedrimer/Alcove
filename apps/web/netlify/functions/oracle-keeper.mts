@@ -9,11 +9,30 @@ import {
   scValToNative,
   xdr,
 } from '@stellar/stellar-sdk';
+import deployments from '../../../../config/deployments.json';
 
-const RPC_URL = 'https://soroban-testnet.stellar.org';
-const ORACLE_GUARD_ID = 'CCEFPVZSV7P2UW5U2BP4F4SBAZJJJKVQ6HILA43CJBSJILBTDLVU4N2F';
-const REFLECTOR_EXTERNAL_ORACLE_ID = 'CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63';
-const CANONICAL_PEG_7D = 10_000_000n;
+/**
+ * Publishes USDC/USD to the Testnet OracleGuard from two independent sources:
+ *   primary   = Reflector's external-price oracle on Stellar Testnet
+ *   secondary = Bitstamp's public USDC/USD ticker
+ *
+ * If either source fails, nothing is published. The feeds then go stale and the vault stops
+ * sweeping, while withdrawals stay open. Unusual prices are published as they are, because
+ * judging them is the job of the contract.
+ */
+
+const RPC_URL = deployments.rpcUrl;
+const ORACLE_GUARD_ID = deployments.contracts.oracleGuard.contractId;
+const REFLECTOR_EXTERNAL_ORACLE_ID = deployments.externalContracts.reflectorExternalOracle;
+const BITSTAMP_TICKER_URL = 'https://www.bitstamp.net/api/v2/ticker/usdcusd/';
+const GUARD_DECIMALS = 7;
+
+interface PriceQuote {
+  /** Price with 7 decimals, the scale used by OracleGuard. */
+  price: bigint;
+  /** Unix time in seconds reported by the source. */
+  timestamp: bigint;
+}
 
 declare const Netlify: {
   env: {
@@ -21,114 +40,95 @@ declare const Netlify: {
   };
 };
 
-async function fetchReflectorUsdcPrice7d(
-  server: rpc.Server,
-  sourceAccount: Account
-): Promise<bigint> {
-  try {
-    const reflector = new Contract(REFLECTOR_EXTERNAL_ORACLE_ID);
-    const assetScVal = xdr.ScVal.scvVec([
-      xdr.ScVal.scvSymbol('Other'),
-      xdr.ScVal.scvSymbol('USDC'),
-    ]);
-    const tx = new TransactionBuilder(sourceAccount, {
-      fee: '100',
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(reflector.call('lastprice', assetScVal))
-      .setTimeout(30)
-      .build();
-
-    const sim = await server.simulateTransaction(tx);
-    if (!rpc.Api.isSimulationSuccess(sim) || !sim.result?.retval) {
-      return CANONICAL_PEG_7D;
-    }
-
-    const decoded = scValToNative(sim.result.retval) as { price?: bigint | number } | null;
-    if (!decoded || decoded.price === undefined) {
-      return CANONICAL_PEG_7D;
-    }
-
-    // Reflector external oracle reports 14 decimals; normalize to canonical 7 decimals
-    const raw = BigInt(decoded.price);
-    const normalized = raw > 1_000_000_000_000n ? raw / 10_000_000n : raw;
-    // Keep within normal stablecoin bounds ($0.995 - $1.005) for Testnet heartbeat
-    if (normalized >= 9_950_000n && normalized <= 10_050_000n) {
-      return normalized;
-    }
-    return CANONICAL_PEG_7D;
-  } catch {
-    return CANONICAL_PEG_7D;
-  }
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
 }
 
-export default async function handler(req: Request) {
-  let nextRun = 'unknown';
-  try {
-    const body = (await req.json()) as { next_run?: string };
-    nextRun = body.next_run ?? 'unknown';
-  } catch {
-    // Scheduled payloads may be empty during manual test invocations
+async function readContract(
+  server: rpc.Server,
+  contractId: string,
+  method: string,
+  ...args: xdr.ScVal[]
+): Promise<unknown> {
+  // Read-only simulation: the source account does not need to be real or funded.
+  const source = new Account(deployments.accounts.guardian, '0');
+  const tx = new TransactionBuilder(source, { fee: '100', networkPassphrase: Networks.TESTNET })
+    .addOperation(new Contract(contractId).call(method, ...args))
+    .setTimeout(30)
+    .build();
+  const sim = await server.simulateTransaction(tx);
+  if (!rpc.Api.isSimulationSuccess(sim) || !sim.result?.retval) {
+    throw new Error(`${method}() simulation failed on ${contractId}`);
   }
+  return scValToNative(sim.result.retval);
+}
 
-  const guardianSecret =
-    (typeof Netlify !== 'undefined'
-      ? Netlify.env.get('GUARDIAN_SECRET_KEY') || Netlify.env.get('GUARDIAN_SECRET')
-      : undefined) ||
-    process.env.GUARDIAN_SECRET_KEY ||
-    process.env.GUARDIAN_SECRET;
+export async function fetchReflectorQuote(server: rpc.Server): Promise<PriceQuote> {
+  const asset = xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('Other'), xdr.ScVal.scvSymbol('USDC')]);
+  const [decimals, last] = await Promise.all([
+    readContract(server, REFLECTOR_EXTERNAL_ORACLE_ID, 'decimals'),
+    readContract(server, REFLECTOR_EXTERNAL_ORACLE_ID, 'lastprice', asset),
+  ]);
+  const quote = last as { price?: bigint; timestamp?: bigint } | null;
+  if (!quote?.price || !quote.timestamp) throw new Error('Reflector has no USDC price');
+  const shift = Number(decimals) - GUARD_DECIMALS;
+  const raw = BigInt(quote.price);
+  return {
+    price: shift >= 0 ? raw / 10n ** BigInt(shift) : raw * 10n ** BigInt(-shift),
+    timestamp: BigInt(quote.timestamp),
+  };
+}
 
+export async function fetchBitstampQuote(): Promise<PriceQuote> {
+  const res = await fetch(BITSTAMP_TICKER_URL, { signal: AbortSignal.timeout(8_000) });
+  if (!res.ok) throw new Error(`Bitstamp returned HTTP ${res.status}`);
+  const body = (await res.json()) as { last?: string; timestamp?: string };
+  const price = Number(body.last);
+  const timestamp = Number(body.timestamp);
+  if (!(price > 0) || !(timestamp > 0)) throw new Error('Bitstamp returned no usable price');
+  return {
+    price: BigInt(Math.round(price * 10 ** GUARD_DECIMALS)),
+    timestamp: BigInt(Math.floor(timestamp)),
+  };
+}
+
+export default async function handler(_req: Request): Promise<Response> {
+  const env = (key: string) =>
+    (typeof Netlify !== 'undefined' ? Netlify.env.get(key) : undefined) || process.env[key];
+  const guardianSecret = env('GUARDIAN_SECRET_KEY') || env('GUARDIAN_SECRET');
   if (!guardianSecret) {
-    console.warn('[oracle-keeper] GUARDIAN_SECRET env var not configured; skipping refresh.');
-    return new Response(JSON.stringify({ skipped: true, reason: 'missing_guardian_secret' }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
+    console.warn('[oracle-keeper] GUARDIAN_SECRET is not configured; skipping.');
+    return json({ skipped: true, reason: 'missing_guardian_secret' });
   }
 
   const server = new rpc.Server(RPC_URL);
-  const keypair = Keypair.fromSecret(guardianSecret);
-  const oracleGuard = new Contract(ORACLE_GUARD_ID);
 
-  // 1. Read current OracleGuard config so we never override an active manual trip
-  const sourceAccount = await server.getAccount(keypair.publicKey());
-  const configTx = new TransactionBuilder(sourceAccount, {
-    fee: '100',
-    networkPassphrase: Networks.TESTNET,
-  })
-    .addOperation(oracleGuard.call('get_config'))
-    .setTimeout(30)
-    .build();
-
-  const configSim = await server.simulateTransaction(configTx);
-  if (rpc.Api.isSimulationSuccess(configSim) && configSim.result?.retval) {
-    const cfg = scValToNative(configSim.result.retval) as { breaker_tripped?: boolean };
-    if (cfg?.breaker_tripped) {
-      console.log('[oracle-keeper] Circuit breaker is manually tripped; leaving tripped.');
-      return new Response(JSON.stringify({ skipped: true, reason: 'breaker_tripped' }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
-    }
+  let primary: PriceQuote;
+  let secondary: PriceQuote;
+  try {
+    [primary, secondary] = await Promise.all([fetchReflectorQuote(server), fetchBitstampQuote()]);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    console.error(`[oracle-keeper] Price source failed, nothing published: ${reason}`);
+    return json({ ok: false, published: false, reason }, 502);
   }
 
-  // 2. Fetch live Reflector External USDC/USD price (7-decimal normalized)
-  const price7d = await fetchReflectorUsdcPrice7d(server, sourceAccount);
-  const nowUtc = BigInt(Math.floor(Date.now() / 1000));
-
-  // 3. Submit OracleGuard.set_demo_feeds(price, nowUtc, price, nowUtc)
-  const freshAccount = await server.getAccount(keypair.publicKey());
-  const built = new TransactionBuilder(freshAccount, {
+  const keypair = Keypair.fromSecret(guardianSecret);
+  const account = await server.getAccount(keypair.publicKey());
+  const built = new TransactionBuilder(account, {
     fee: '100000',
     networkPassphrase: Networks.TESTNET,
   })
     .addOperation(
-      oracleGuard.call(
+      new Contract(ORACLE_GUARD_ID).call(
         'set_demo_feeds',
-        nativeToScVal(price7d, { type: 'i128' }),
-        nativeToScVal(nowUtc, { type: 'u64' }),
-        nativeToScVal(price7d, { type: 'i128' }),
-        nativeToScVal(nowUtc, { type: 'u64' })
+        nativeToScVal(primary.price, { type: 'i128' }),
+        nativeToScVal(primary.timestamp, { type: 'u64' }),
+        nativeToScVal(secondary.price, { type: 'i128' }),
+        nativeToScVal(secondary.timestamp, { type: 'u64' })
       )
     )
     .setTimeout(30)
@@ -136,29 +136,24 @@ export default async function handler(req: Request) {
 
   const prepared = await server.prepareTransaction(built);
   prepared.sign(keypair);
-
-  const sendRes = await server.sendTransaction(prepared);
-  if (sendRes.status === 'ERROR') {
-    throw new Error(`sendTransaction failed: ${JSON.stringify(sendRes.errorResult)}`);
+  const sent = await server.sendTransaction(prepared);
+  if (sent.status === 'ERROR') {
+    throw new Error(`sendTransaction failed: ${JSON.stringify(sent.errorResult)}`);
+  }
+  const result = await server.pollTransaction(sent.hash, { attempts: 15 });
+  if (result.status !== 'SUCCESS') {
+    throw new Error(`set_demo_feeds ${sent.hash} ended with status ${result.status}`);
   }
 
-  console.log(
-    `[oracle-keeper] Refreshed OracleGuard feeds on Testnet: price=${price7d.toString()} ts=${nowUtc.toString()} hash=${sendRes.hash} next_run=${nextRun}`
-  );
-
-  return new Response(
-    JSON.stringify({
-      ok: true,
-      txHash: sendRes.hash,
-      price7d: price7d.toString(),
-      timestamp: nowUtc.toString(),
-      nextRun,
-    }),
-    {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    }
-  );
+  const summary = {
+    ok: true,
+    published: true,
+    txHash: sent.hash,
+    reflector: { price7d: primary.price.toString(), timestamp: primary.timestamp.toString() },
+    bitstamp: { price7d: secondary.price.toString(), timestamp: secondary.timestamp.toString() },
+  };
+  console.log(`[oracle-keeper] ${JSON.stringify(summary)}`);
+  return json(summary);
 }
 
 export const config = {

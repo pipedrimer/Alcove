@@ -21,7 +21,7 @@ echo "  MuxSweep — Stellar Testnet Institutional Treasury Demo"
 echo "================================================================"
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "Error: Node.js (>= 18) is required. Install from https://nodejs.org/" >&2
+  echo "Error: Node.js (>= 22.12) is required. Install from https://nodejs.org/" >&2
   exit 1
 fi
 echo "[env] Node.js: $(node -v)"

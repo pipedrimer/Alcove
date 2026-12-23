@@ -1,316 +1,190 @@
-import { Keypair } from '@stellar/stellar-sdk';
+import { Keypair, Networks } from '@stellar/stellar-sdk';
 import type { WalletProvider, WalletState } from '../types/treasury';
 
-const BURNER_STORAGE_KEY = 'muxsweep_testnet_burner_secret_v1';
+/**
+ * The browser wallet holds free Testnet XLM only. Its key is kept in localStorage so that the
+ * owner of an account can still withdraw after closing the tab.
+ */
+const BROWSER_WALLET_KEY = 'muxsweep_testnet_burner_secret_v1';
+const LAST_PROVIDER_KEY = 'muxsweep_last_wallet_v1';
 const HORIZON_TESTNET = 'https://horizon-testnet.stellar.org';
 
-export function getStoredBurnerSecret(): string | null {
-  if (typeof window === 'undefined') return null;
+export const DISCONNECTED_WALLET: WalletState = {
+  connected: false,
+  provider: null,
+  publicKey: null,
+  xlmBalance: null,
+  varialDetected: false,
+  connecting: false,
+  error: null,
+};
+
+function readStorage(key: string): string | null {
   try {
-    return window.sessionStorage.getItem(BURNER_STORAGE_KEY);
+    // Earlier versions kept the key in sessionStorage.
+    return window.localStorage.getItem(key) ?? window.sessionStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-export async function fetchHorizonXlmBalance(publicKey: string): Promise<number> {
+function writeStorage(key: string, value: string | null): boolean {
   try {
-    const res = await fetch(`${HORIZON_TESTNET}/accounts/${encodeURIComponent(publicKey)}`);
-    if (!res.ok) return 0;
-    const data = (await res.json()) as {
-      balances?: Array<{ asset_type: string; balance: string }>;
-    };
-    const native = data.balances?.find((b) => b.asset_type === 'native');
-    return native ? Number(native.balance) : 0;
-  } catch {
-    return 0;
-  }
-}
-
-const DEMO_SIGNER_PUBLIC_KEY =
-  'GD6WU64OEP5C4LRBH6NK3MHYIA2ADN6K6II6EXPNVUR3ERBXT4AN4ACD';
-
-const TESTNET_PASSPHRASE = 'Test SDF Network ; September 2015';
-
-interface VarialSdkV7 {
-  isConnected?: () => Promise<{ isConnected: boolean; error?: string }>;
-  requestAccess?: () => Promise<{ address: string; error?: string }>;
-  getAddress?: () => Promise<{ address: string; error?: string }>;
-  getNetwork?: () => Promise<{ network?: string; networkPassphrase?: string; error?: string }>;
-  signTransaction?: (
-    xdr: string,
-    opts?: { networkPassphrase?: string; address?: string }
-  ) => Promise<{ signedTxXdr: string; signerAddress: string; error?: string }>;
-  signAuthEntry?: (
-    entryXdr: string,
-    opts?: { address?: string }
-  ) => Promise<{ signedAuthEntry: string; signerAddress: string; error?: string }>;
-  signMessage?: (
-    message: string,
-    opts?: { address?: string }
-  ) => Promise<{ signedMessage: string; signerAddress: string; error?: string }>;
-  disconnect?: () => Promise<{ error?: string } | void>;
-}
-
-async function loadVarialSdk(): Promise<VarialSdkV7 | null> {
-  try {
-    const mod = (await import('@stellar/varial-sdk')) as unknown as Record<string, unknown>;
-    const candidate = (mod.default ?? mod) as VarialSdkV7;
-    return candidate ?? null;
-  } catch {
-    return null;
-  }
-}
-
-export async function detectVarialExtension(): Promise<boolean> {
-  if (typeof window === 'undefined') return false;
-  try {
-    const sdk = await loadVarialSdk();
-    if (!sdk?.isConnected) return false;
-    const res = await Promise.race([
-      sdk.isConnected(),
-      new Promise<{ isConnected: boolean }>((resolve) =>
-        window.setTimeout(() => resolve({ isConnected: false }), 900)
-      ),
-    ]);
-    return Boolean(res?.isConnected);
+    if (value === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, value);
+    return true;
   } catch {
     return false;
   }
 }
 
+function loadBrowserKeypair(): Keypair | null {
+  const secret = readStorage(BROWSER_WALLET_KEY);
+  if (!secret) return null;
+  try {
+    return Keypair.fromSecret(secret);
+  } catch {
+    return null;
+  }
+}
+
+/** XLM balance, 0 if the account does not exist, or null if Horizon could not be reached. */
+export async function fetchXlmBalance(publicKey: string): Promise<number | null> {
+  try {
+    const res = await fetch(`${HORIZON_TESTNET}/accounts/${encodeURIComponent(publicKey)}`);
+    if (res.status === 404) return 0;
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      balances?: Array<{ asset_type: string; balance: string }>;
+    };
+    return Number(data.balances?.find((b) => b.asset_type === 'native')?.balance ?? 0);
+  } catch {
+    return null;
+  }
+}
+
+interface VarialSdk {
+  isConnected: () => Promise<{ isConnected: boolean; error?: unknown }>;
+  requestAccess: () => Promise<{ address: string; error?: unknown }>;
+  getNetwork: () => Promise<{ networkPassphrase?: string; error?: unknown }>;
+  signTransaction: (
+    xdr: string,
+    opts: { networkPassphrase: string; address: string }
+  ) => Promise<{ signedTxXdr: string; error?: unknown }>;
+}
+
+async function loadVarialSdk(): Promise<VarialSdk> {
+  const mod = (await import('@stellar/varial-sdk')) as unknown as Record<string, unknown>;
+  return (mod.default ?? mod) as VarialSdk;
+}
+
+function errorText(error: unknown, fallback: string): string {
+  if (typeof error === 'string' && error) return error;
+  const message = (error as { message?: unknown } | null)?.message;
+  return typeof message === 'string' && message ? message : fallback;
+}
+
+export async function detectVarialExtension(): Promise<boolean> {
+  try {
+    const sdk = await loadVarialSdk();
+    const result = await Promise.race([
+      sdk.isConnected(),
+      new Promise<{ isConnected: boolean }>((resolve) =>
+        window.setTimeout(() => resolve({ isConnected: false }), 900)
+      ),
+    ]);
+    return result.isConnected;
+  } catch {
+    return false;
+  }
+}
+
+async function connectBrowserWallet(): Promise<Partial<WalletState>> {
+  let keypair = loadBrowserKeypair();
+  if (!keypair) {
+    keypair = Keypair.random();
+    if (!writeStorage(BROWSER_WALLET_KEY, keypair.secret())) {
+      throw new Error('This browser blocks local storage, so the wallet key could not be saved.');
+    }
+  }
+  const publicKey = keypair.publicKey();
+  let xlmBalance = await fetchXlmBalance(publicKey);
+  if (xlmBalance === 0) {
+    const res = await fetch(`https://friendbot.stellar.org?addr=${encodeURIComponent(publicKey)}`);
+    if (!res.ok) {
+      throw new Error(`Friendbot could not fund the wallet (HTTP ${res.status}). Try again shortly.`);
+    }
+    xlmBalance = await fetchXlmBalance(publicKey);
+  }
+  return { connected: true, provider: 'testnet-burner', publicKey, xlmBalance };
+}
+
+async function connectVarial(): Promise<Partial<WalletState>> {
+  if (!(await detectVarialExtension())) {
+    throw new Error('The Varial extension was not found in this browser.');
+  }
+  const sdk = await loadVarialSdk();
+  const access = await sdk.requestAccess();
+  if (access.error || !access.address) {
+    throw new Error(errorText(access.error, 'Varial did not share an address.'));
+  }
+  const network = await sdk.getNetwork();
+  if (network.networkPassphrase !== Networks.TESTNET) {
+    throw new Error('Varial is on another network. Switch it to Stellar Testnet and try again.');
+  }
+  return {
+    connected: true,
+    provider: 'varial',
+    publicKey: access.address,
+    xlmBalance: await fetchXlmBalance(access.address),
+    varialDetected: true,
+  };
+}
+
 export async function connectWalletProvider(
   provider: WalletProvider
 ): Promise<Partial<WalletState>> {
-  if (provider === 'demo') {
-    return {
-      connected: true,
-      provider: 'demo',
-      publicKey: DEMO_SIGNER_PUBLIC_KEY,
-      network: 'TESTNET (Protocol 30)',
-      networkPassphrase: TESTNET_PASSPHRASE,
-      xlmBalance: 9842.5,
-      usdcBalance: 425000.0,
-      connecting: false,
-      error: null,
-    };
-  }
+  const next = await (provider === 'varial' ? connectVarial() : connectBrowserWallet());
+  writeStorage(LAST_PROVIDER_KEY, provider);
+  return { ...next, connecting: false, error: null };
+}
 
-  if (provider === 'testnet-burner') {
-    try {
-      let kp: Keypair | null = null;
-      const existing = getStoredBurnerSecret();
-      if (existing) {
-        try {
-          const candidate = Keypair.fromSecret(existing);
-          const bal = await fetchHorizonXlmBalance(candidate.publicKey());
-          if (bal > 1) kp = candidate;
-        } catch {
-          window.sessionStorage.removeItem(BURNER_STORAGE_KEY);
-        }
-      }
-
-      if (!kp) {
-        kp = Keypair.random();
-        const fbRes = await fetch(
-          `https://friendbot.stellar.org?addr=${encodeURIComponent(kp.publicKey())}`
-        );
-        if (!fbRes.ok) {
-          throw new Error(`Friendbot funding failed (${fbRes.status})`);
-        }
-        try {
-          window.sessionStorage.setItem(BURNER_STORAGE_KEY, kp.secret());
-        } catch {
-          // ignore session storage errors
-        }
-      }
-
-      const xlmBalance = (await fetchHorizonXlmBalance(kp.publicKey())) || 10000;
-      return {
-        connected: true,
-        provider: 'testnet-burner',
-        publicKey: kp.publicKey(),
-        network: 'TESTNET (Friendbot Live Signer)',
-        networkPassphrase: TESTNET_PASSPHRASE,
-        xlmBalance,
-        usdcBalance: 0,
-        connecting: false,
-        error: null,
-      };
-    } catch (err) {
-      return {
-        connected: false,
-        connecting: false,
-        error: err instanceof Error ? err.message : 'Failed to fund Testnet wallet via Friendbot',
-      };
-    }
-  }
-
-  if (provider === 'varial') {
-    try {
-      const sdk = await loadVarialSdk();
-      if (!sdk) {
-        throw new Error('Varial SDK module unavailable');
-      }
-
-      const detected = await detectVarialExtension();
-      if (!detected) {
-        return {
-          connected: true,
-          provider: 'demo',
-          publicKey: DEMO_SIGNER_PUBLIC_KEY,
-          network: 'TESTNET (Protocol 30)',
-          networkPassphrase: TESTNET_PASSPHRASE,
-          xlmBalance: 9842.5,
-          usdcBalance: 425000.0,
-          varialDetected: false,
-          connecting: false,
-          error:
-            'Varial extension not detected in this browser — activated Institutional Demo Signer so every flow remains interactive.',
-        };
-      }
-
-      let address = '';
-      let accessError: string | undefined;
-
-      if (sdk.requestAccess) {
-        const res = await sdk.requestAccess();
-        address = res.address;
-        accessError = res.error;
-      } else if (sdk.getAddress) {
-        const res = await sdk.getAddress();
-        address = res.address;
-        accessError = res.error;
-      }
-
-      if (accessError || !address) {
-        throw new Error(accessError || 'Varial access request returned no address.');
-      }
-
-      const net = sdk.getNetwork ? await sdk.getNetwork() : undefined;
-      const liveXlm = await fetchHorizonXlmBalance(address);
-      return {
-        connected: true,
-        provider: 'varial',
-        publicKey: address,
-        network: net?.network || 'TESTNET',
-        networkPassphrase: net?.networkPassphrase || TESTNET_PASSPHRASE,
-        xlmBalance: liveXlm || 0,
-        usdcBalance: 0,
-        varialDetected: true,
-        connecting: false,
-        error: null,
-      };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Varial connection failed';
-      return {
-        connected: false,
-        connecting: false,
-        error: message,
-      };
-    }
-  }
-
-  const eth = (
-    window as unknown as { ethereum?: { request?: (args: unknown) => Promise<unknown> } }
-  ).ethereum;
-  if (eth?.request) {
-    try {
-      await eth.request({
-        method: 'wallet_requestSnaps',
-        params: { 'npm:@stellar/metamask-snap': {} },
-      });
-      return {
-        connected: true,
-        provider: 'metamask-stellar',
-        publicKey: DEMO_SIGNER_PUBLIC_KEY,
-        network: 'TESTNET (MetaMask Stellar Snap)',
-        networkPassphrase: TESTNET_PASSPHRASE,
-        xlmBalance: 4210.0,
-        usdcBalance: 185000.0,
-        connecting: false,
-        error: null,
-      };
-    } catch {
-      // Fallback cleanly to demo signer
-    }
-  }
-
+/** Reconnects the browser wallet after a page reload. Varial always asks the user again. */
+export async function restoreBrowserWallet(): Promise<Partial<WalletState> | null> {
+  if (readStorage(LAST_PROVIDER_KEY) !== 'testnet-burner') return null;
+  const keypair = loadBrowserKeypair();
+  if (!keypair) return null;
+  const publicKey = keypair.publicKey();
   return {
     connected: true,
-    provider: 'demo',
-    publicKey: DEMO_SIGNER_PUBLIC_KEY,
-    network: 'TESTNET (Protocol 30)',
-    networkPassphrase: TESTNET_PASSPHRASE,
-    xlmBalance: 9842.5,
-    usdcBalance: 425000.0,
-    connecting: false,
-    error:
-      'MetaMask Stellar Snap not installed — connected Institutional Demo Signer for uninterrupted testing.',
+    provider: 'testnet-burner',
+    publicKey,
+    xlmBalance: await fetchXlmBalance(publicKey),
   };
 }
 
-export async function disconnectWalletProvider(provider: WalletProvider | null): Promise<void> {
-  if (provider === 'testnet-burner') {
-    try {
-      window.sessionStorage.removeItem(BURNER_STORAGE_KEY);
-    } catch {
-      // ignore
-    }
-    return;
-  }
-  if (provider !== 'varial') return;
-  try {
-    const sdk = await loadVarialSdk();
-    if (sdk?.disconnect) {
-      await sdk.disconnect();
-    }
-  } catch {
-    // Best-effort disconnect
-  }
+/** Forgets the connection but keeps the browser wallet's key, so its deposits stay reachable. */
+export function forgetWalletConnection(): void {
+  writeStorage(LAST_PROVIDER_KEY, null);
 }
 
-export async function signTreasuryXdr(
-  xdr: string,
-  wallet: WalletState
-): Promise<{ signedXdr: string; signerAddress: string; simulated: boolean }> {
-  if (wallet.provider === 'varial' && wallet.connected && wallet.publicKey) {
-    try {
-      const sdk = await loadVarialSdk();
-      if (sdk?.signTransaction) {
-        const { signedTxXdr, signerAddress, error } = await sdk.signTransaction(xdr, {
-          networkPassphrase: wallet.networkPassphrase,
-          address: wallet.publicKey,
-        });
-        if (!error && signedTxXdr) {
-          return {
-            signedXdr: signedTxXdr,
-            signerAddress: signerAddress || wallet.publicKey,
-            simulated: false,
-          };
-        }
-      }
-    } catch {
-      // Fall through to simulated signature
-    }
+export async function signTransactionXdr(xdr: string, wallet: WalletState): Promise<string> {
+  if (wallet.provider !== 'varial' || !wallet.publicKey) {
+    throw new Error('Connect a Testnet wallet first.');
   }
-
-  return {
-    signedXdr: xdr,
-    signerAddress: wallet.publicKey ?? DEMO_SIGNER_PUBLIC_KEY,
-    simulated: true,
-  };
+  const sdk = await loadVarialSdk();
+  const { signedTxXdr, error } = await sdk.signTransaction(xdr, {
+    networkPassphrase: Networks.TESTNET,
+    address: wallet.publicKey,
+  });
+  if (error || !signedTxXdr) {
+    throw new Error(errorText(error, 'Varial did not sign the transaction.'));
+  }
+  return signedTxXdr;
 }
 
-export const INITIAL_WALLET_STATE: WalletState = {
-  connected: true,
-  provider: 'demo',
-  publicKey: DEMO_SIGNER_PUBLIC_KEY,
-  network: 'TESTNET (Protocol 30)',
-  networkPassphrase: TESTNET_PASSPHRASE,
-  xlmBalance: 9842.5,
-  usdcBalance: 425000.0,
-  varialDetected: false,
-  connecting: false,
-  error: null,
-};
+export function getBrowserWalletKeypair(): Keypair {
+  const keypair = loadBrowserKeypair();
+  if (!keypair) throw new Error('The browser wallet key is missing. Connect the wallet again.');
+  return keypair;
+}

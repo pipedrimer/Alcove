@@ -30,6 +30,8 @@ pub enum Error {
     InsufficientUnallocatedSurplus = 11,
     ZeroShares = 12,
     MathOverflow = 13,
+    /// The sub-account already has an owner or already holds funds.
+    SubAccountTaken = 14,
 }
 
 /// Storage keys.
@@ -44,8 +46,6 @@ pub enum DataKey {
     Config,
     /// Aggregate vault accounting state (Instance storage).
     VaultState,
-    /// Deduplicated list of active `u64` sub-account IDs with shares > 0 (Instance storage).
-    ActiveSubAccounts,
     /// Per-sub-account accounting ledger keyed by `u64` muxed ID (Persistent storage).
     SubAccount(u64),
 }
@@ -85,6 +85,9 @@ pub struct VaultState {
     pub total_yield_harvested: i128,
     /// Ledger timestamp of the most recent yield harvest.
     pub last_harvest_ts: u64,
+    /// Number of sub-accounts currently holding shares. Kept as a plain counter so the
+    /// number of funded accounts is not limited by the size of a single ledger entry.
+    pub active_sub_accounts_count: u32,
 }
 
 /// Accounting record for a single virtual `W...` sub-account (`u64` muxed ID).

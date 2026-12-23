@@ -61,6 +61,57 @@ async function verifyTx(label, hash) {
   }
 }
 
+const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+/** Decodes a StrKey, checks its CRC16-XModem checksum and version byte, returns the payload. */
+function decodeStrKey(strkey, versionByte) {
+  let bits = 0;
+  let value = 0;
+  const bytes = [];
+  for (const ch of strkey) {
+    const idx = BASE32.indexOf(ch);
+    if (idx === -1) throw new Error(`invalid Base32 character "${ch}"`);
+    value = ((value << 5) | idx) & 0xfff;
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((value >> bits) & 0xff);
+    }
+  }
+  const raw = Buffer.from(bytes);
+  const body = raw.subarray(0, -2);
+  let crc = 0;
+  for (const byte of body) {
+    crc ^= byte << 8;
+    for (let i = 0; i < 8; i++) crc = (crc & 0x8000 ? (crc << 1) ^ 0x1021 : crc << 1) & 0xffff;
+  }
+  if (raw.readUInt16LE(raw.length - 2) !== crc) throw new Error('checksum mismatch');
+  if (raw[0] !== versionByte) throw new Error(`unexpected version byte 0x${raw[0].toString(16)}`);
+  return body.subarray(1);
+}
+
+/** Reads the contract instance from the ledger and compares its WASM hash with the manifest. */
+async function verifyOnChainWasm(name, info) {
+  try {
+    const u32 = (n) => {
+      const b = Buffer.alloc(4);
+      b.writeUInt32BE(n);
+      return b;
+    };
+    // LedgerKey::ContractData { contract: SC_ADDRESS_TYPE_CONTRACT, key: ContractInstance, Persistent }
+    const key = Buffer.concat([u32(6), u32(1), decodeStrKey(info.contractId, 0x10), u32(20), u32(1)]);
+    const res = await rpcCall('getLedgerEntries', { keys: [key.toString('base64')] });
+    const entry = res.entries?.[0];
+    if (!entry) return fail(`${name} on-chain code`, `${info.contractId} not found on the ledger`);
+    if (!Buffer.from(entry.xdr, 'base64').includes(Buffer.from(info.wasmHash, 'hex'))) {
+      return fail(`${name} on-chain code`, `WASM hash differs from the manifest (${info.contractId})`);
+    }
+    ok(`${name} on-chain code`, `${info.contractId} runs wasm ${info.wasmHash.slice(0, 12)}...`);
+  } catch (err) {
+    fail(`${name} on-chain code`, err.message);
+  }
+}
+
 async function main() {
   console.log('====================================================================');
   console.log('  MuxSweep — Live Stellar Testnet On-Chain Verifier (Zero Keys)');
@@ -85,21 +136,22 @@ async function main() {
   // 2. Verify CAP-0084 W... address format
   console.log('\n2. CAP-0084 Muxed Contract Address (W...)');
   const wAddr = deployments.muxedDemo?.muxedAddress || '';
-  if (wAddr.length === 69 && wAddr.startsWith('W')) {
-    ok('CAP-0084 StrKey', `${wAddr} (69 chars, prefix 'W', subAccount #${deployments.muxedDemo.subAccountId})`);
-  } else {
-    fail('CAP-0084 StrKey', `invalid muxed address: ${wAddr}`);
+  try {
+    const payload = decodeStrKey(wAddr, 0xb0);
+    const vault = decodeStrKey(deployments.vaultContractId, 0x10);
+    const muxedId = payload.readBigUInt64BE(32);
+    if (!payload.subarray(0, 32).equals(vault)) throw new Error('does not point at the vault');
+    if (muxedId !== BigInt(deployments.muxedDemo.subAccountId)) throw new Error(`encodes ID ${muxedId}`);
+    ok('CAP-0084 StrKey', `${wAddr} decodes to the vault + ID #${muxedId}, checksum valid`);
+  } catch (err) {
+    fail('CAP-0084 StrKey', `${wAddr}: ${err.message}`);
   }
 
   // 3. Verify contract upload & init transactions on Horizon
-  console.log('\n3. Deployed Protocol 30 Contracts (Upload + Init Proofs)');
+  console.log('\n3. Deployed Protocol 30 Contracts (On-Chain Code + Upload/Init Proofs)');
   const contractEntries = Object.entries(deployments.contracts || {});
   for (const [name, info] of contractEntries) {
-    if (info.contractId && info.contractId.startsWith('C') && info.contractId.length === 56) {
-      ok(`${name} contractId`, `${info.contractId} (wasm ${String(info.wasmHash).slice(0, 12)}...)`);
-    } else {
-      fail(`${name} contractId`, `missing or malformed: ${info.contractId}`);
-    }
+    await verifyOnChainWasm(name, info);
     if (info.uploadTx) await verifyTx(`${name} uploadTx`, info.uploadTx);
     if (info.initTx) await verifyTx(`${name} initTx`, info.initTx);
   }

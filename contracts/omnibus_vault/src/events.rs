@@ -79,7 +79,8 @@ pub struct WithdrawEvent {
     pub oracle_healthy_at_exit: bool,
 }
 
-/// Emitted when an admin assigns or updates the authorized owner of a sub-account.
+/// Emitted when a sub-account gets an authorized owner: by first deposit, by
+/// self-registration, or by admin assignment.
 #[contractevent(topics = ["muxsweep", "owner_set"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SubAccountOwnerUpdatedEvent {

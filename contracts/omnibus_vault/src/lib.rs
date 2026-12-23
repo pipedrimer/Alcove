@@ -31,7 +31,7 @@ pub mod types;
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contractimpl, symbol_short, token, vec, Address, BytesN, Env, IntoVal, MuxedAddress,
-    Symbol, Vec,
+    Symbol,
 };
 
 use crate::{
@@ -102,15 +102,11 @@ impl OmnibusVault {
             deployed_principal: 0,
             total_yield_harvested: 0,
             last_harvest_ts: env.ledger().timestamp(),
+            active_sub_accounts_count: 0,
         };
-
-        let active_accounts: Vec<u64> = Vec::new(&env);
 
         env.storage().instance().set(&DataKey::Config, &config);
         env.storage().instance().set(&DataKey::VaultState, &state);
-        env.storage()
-            .instance()
-            .set(&DataKey::ActiveSubAccounts, &active_accounts);
         bump_instance(&env);
 
         Ok(())
@@ -126,6 +122,9 @@ impl OmnibusVault {
     /// - Verifies `to.address() == env.current_contract_address()`.
     /// - Extracts `muxed_id = to.id().unwrap_or(0)` (so plain `C...` routes to ID `0`).
     /// - Mints pro-rata vault shares under `DataKey::SubAccount(muxed_id)`.
+    /// - Makes `from` the withdrawal owner if the account is empty and unowned
+    ///   (never for the shared ID `0`). See `register_sub_account` to claim an ID
+    ///   before anyone else pays into it.
     /// - Emits `DepositMuxedEvent`.
     /// - Automatically sweeps excess idle liquidity to `yield_adapter` when
     ///   `oracle_guard.check_safety(&asset)` is healthy; otherwise safely retains
@@ -153,7 +152,8 @@ impl OmnibusVault {
         let token_client = token::Client::new(&env, &config.asset);
         token_client.transfer(&from, &env.current_contract_address(), &amount);
 
-        let (shares_minted, share_price_ray) = credit_sub_account(&env, muxed_id, amount)?;
+        let (shares_minted, share_price_ray) =
+            credit_sub_account(&env, muxed_id, amount, Some(&from))?;
 
         DepositMuxedEvent {
             muxed_id,
@@ -191,7 +191,8 @@ impl OmnibusVault {
         let token_client = token::Client::new(&env, &config.asset);
         token_client.transfer(&from, &env.current_contract_address(), &amount);
 
-        let (shares_minted, share_price_ray) = credit_sub_account(&env, muxed_id, amount)?;
+        let (shares_minted, share_price_ray) =
+            credit_sub_account(&env, muxed_id, amount, Some(&from))?;
 
         DepositMuxedEvent {
             muxed_id,
@@ -240,7 +241,9 @@ impl OmnibusVault {
         let token_client = token::Client::new(&env, &config.asset);
         token_client.transfer(&relayer, &env.current_contract_address(), &amount);
 
-        let (shares_minted, _share_price_ray) = credit_sub_account(&env, muxed_id, amount)?;
+        // The relayer is not the beneficiary, so it never becomes the owner.
+        let (shares_minted, _share_price_ray) =
+            credit_sub_account(&env, muxed_id, amount, None)?;
 
         CctpSettledEvent {
             source_domain,
@@ -294,7 +297,8 @@ impl OmnibusVault {
             return Err(Error::InsufficientUnallocatedSurplus);
         }
 
-        let (shares_minted, _share_price_ray) = credit_sub_account(&env, muxed_id, amount)?;
+        let (shares_minted, _share_price_ray) =
+            credit_sub_account(&env, muxed_id, amount, None)?;
 
         DirectMuxedReconciledEvent {
             muxed_id,
@@ -326,8 +330,7 @@ impl OmnibusVault {
             return Err(Error::VaultPaused);
         }
 
-        let oracle_client = OracleGuardClient::new(&env, &config.oracle_guard);
-        if !oracle_client.is_safe() {
+        if !oracle_is_healthy(&env, &config) {
             return Err(Error::OracleCircuitBreakerTripped);
         }
 
@@ -484,15 +487,16 @@ impl OmnibusVault {
             .checked_sub(amount)
             .ok_or(Error::MathOverflow)?;
 
-        save_sub_account(&env, &sub);
         if sub.shares == 0 {
-            remove_active_sub_account(&env, muxed_id);
+            state.active_sub_accounts_count = state.active_sub_accounts_count.saturating_sub(1);
         }
+        save_sub_account(&env, &sub);
         save_state(&env, &state);
 
         token_client.transfer(&vault, &recipient, &amount);
 
-        let oracle_healthy_at_exit = OracleGuardClient::new(&env, &config.oracle_guard).is_safe();
+        // Informational only: a failing oracle must never be able to revert an exit.
+        let oracle_healthy_at_exit = oracle_is_healthy(&env, &config);
 
         WithdrawEvent {
             muxed_id,
@@ -510,6 +514,34 @@ impl OmnibusVault {
     // =========================================================================
     // Sub-Account Ownership & Admin / Emergency Controls
     // =========================================================================
+
+    /// Claims an unused `muxed_id` for `owner`, so that only `owner` (or the admin) can
+    /// withdraw whatever is later paid into it by anyone. Permissionless, but refused if
+    /// the account already has an owner or holds funds. ID `0` is shared and unclaimable.
+    pub fn register_sub_account(env: Env, owner: Address, muxed_id: u64) -> Result<(), Error> {
+        load_config(&env)?;
+        owner.require_auth();
+        if muxed_id == 0 {
+            return Err(Error::InvalidMuxedTarget);
+        }
+
+        let mut sub = load_sub_account(&env, muxed_id);
+        if sub.owner.is_some() || sub.shares > 0 {
+            return Err(Error::SubAccountTaken);
+        }
+
+        let now = env.ledger().timestamp();
+        if sub.created_ts == 0 {
+            sub.created_ts = now;
+        }
+        sub.owner = Some(owner.clone());
+        sub.last_activity_ts = now;
+        save_sub_account(&env, &sub);
+
+        SubAccountOwnerUpdatedEvent { muxed_id, owner }.publish(&env);
+        bump_instance(&env);
+        Ok(())
+    }
 
     /// Assigns or updates the authorized withdrawal owner for `muxed_id`.
     /// Only callable by vault `admin`. Can pre-register an owner before deposits arrive.
@@ -657,31 +689,18 @@ impl OmnibusVault {
         compute_share_price_ray(state.total_shares, state.total_managed_assets).unwrap_or(RAY)
     }
 
-    /// Returns all currently active virtual `W...` sub-account IDs (`shares > 0`).
-    pub fn get_active_sub_accounts(env: Env) -> Vec<u64> {
-        env.storage()
-            .instance()
-            .get(&DataKey::ActiveSubAccounts)
-            .unwrap_or_else(|| Vec::new(&env))
-    }
-
     /// Returns a full real-time snapshot of vault TVL, liquidity distribution,
     /// share price, yield, oracle circuit breaker status, and unallocated surplus.
     pub fn get_vault_metrics(env: Env) -> Result<VaultMetrics, Error> {
         let config = load_config(&env)?;
         let state = load_state(&env)?;
-        let active: Vec<u64> = env
-            .storage()
-            .instance()
-            .get(&DataKey::ActiveSubAccounts)
-            .unwrap_or_else(|| Vec::new(&env));
 
         let token_client = token::Client::new(&env, &config.asset);
         let idle_balance = token_client.balance(&env.current_contract_address());
         let unallocated_surplus = compute_unallocated_surplus(&env, &config, &state)?;
         let share_price_ray =
             compute_share_price_ray(state.total_shares, state.total_managed_assets)?;
-        let oracle_healthy = OracleGuardClient::new(&env, &config.oracle_guard).is_safe();
+        let oracle_healthy = oracle_is_healthy(&env, &config);
 
         Ok(VaultMetrics {
             total_managed_assets: state.total_managed_assets,
@@ -690,7 +709,7 @@ impl OmnibusVault {
             total_shares: state.total_shares,
             share_price_ray,
             total_yield_harvested: state.total_yield_harvested,
-            active_sub_accounts_count: active.len(),
+            active_sub_accounts_count: state.active_sub_accounts_count,
             sweep_threshold_bps: config.sweep_threshold_bps,
             max_deviation_bps: config.max_deviation_bps,
             paused: config.paused,
@@ -760,38 +779,27 @@ fn bump_instance(env: &Env) {
         .extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
 }
 
-fn add_active_sub_account(env: &Env, muxed_id: u64) {
-    let mut active: Vec<u64> = env
-        .storage()
-        .instance()
-        .get(&DataKey::ActiveSubAccounts)
-        .unwrap_or_else(|| Vec::new(env));
-    if !active.contains(muxed_id) {
-        active.push_back(muxed_id);
-        env.storage()
-            .instance()
-            .set(&DataKey::ActiveSubAccounts, &active);
-    }
-}
-
-fn remove_active_sub_account(env: &Env, muxed_id: u64) {
-    let active: Vec<u64> = env
-        .storage()
-        .instance()
-        .get(&DataKey::ActiveSubAccounts)
-        .unwrap_or_else(|| Vec::new(env));
-    if let Some(idx) = active.first_index_of(muxed_id) {
-        let mut updated = active;
-        updated.remove(idx);
-        env.storage()
-            .instance()
-            .set(&DataKey::ActiveSubAccounts, &updated);
-    }
+/// Returns the oracle guard's verdict, treating a failing or unreachable guard as unhealthy.
+/// This keeps deposits and withdrawals working when the guard itself is broken.
+fn oracle_is_healthy(env: &Env, config: &VaultConfig) -> bool {
+    matches!(
+        OracleGuardClient::new(env, &config.oracle_guard).try_is_safe(),
+        Ok(Ok(true))
+    )
 }
 
 /// Credits `amount` of assets to `sub_account[muxed_id]`, minting pro-rata shares
 /// and updating global vault state. Returns `(shares_minted, share_price_ray)`.
-fn credit_sub_account(env: &Env, muxed_id: u64, amount: i128) -> Result<(i128, i128), Error> {
+///
+/// `depositor` becomes the owner only if the account has no owner AND no shares.
+/// The shares check matters: without it, a dust deposit could seize an unowned
+/// account already funded through CCTP or reconciliation.
+fn credit_sub_account(
+    env: &Env,
+    muxed_id: u64,
+    amount: i128,
+    depositor: Option<&Address>,
+) -> Result<(i128, i128), Error> {
     let mut state = load_state(env)?;
     let shares_minted =
         assets_to_shares_floor(amount, state.total_shares, state.total_managed_assets)?;
@@ -804,6 +812,16 @@ fn credit_sub_account(env: &Env, muxed_id: u64, amount: i128) -> Result<(i128, i
     let was_inactive = sub.shares == 0;
     if sub.created_ts == 0 {
         sub.created_ts = now;
+    }
+    if let Some(owner) = depositor {
+        if was_inactive && sub.owner.is_none() && muxed_id != 0 {
+            sub.owner = Some(owner.clone());
+            SubAccountOwnerUpdatedEvent {
+                muxed_id,
+                owner: owner.clone(),
+            }
+            .publish(env);
+        }
     }
     sub.shares = sub
         .shares
@@ -824,10 +842,13 @@ fn credit_sub_account(env: &Env, muxed_id: u64, amount: i128) -> Result<(i128, i
         .checked_add(amount)
         .ok_or(Error::MathOverflow)?;
 
-    save_sub_account(env, &sub);
     if was_inactive {
-        add_active_sub_account(env, muxed_id);
+        state.active_sub_accounts_count = state
+            .active_sub_accounts_count
+            .checked_add(1)
+            .ok_or(Error::MathOverflow)?;
     }
+    save_sub_account(env, &sub);
     save_state(env, &state);
 
     let share_price_ray = compute_share_price_ray(state.total_shares, state.total_managed_assets)?;
@@ -853,8 +874,7 @@ fn compute_unallocated_surplus(
 /// Checks `oracle_guard.is_safe()` and sweeps excess idle liquidity
 /// if healthy; if unhealthy, safely skips sweeping and retains funds in the idle buffer.
 fn try_auto_sweep(env: &Env, config: &VaultConfig) -> Result<(), Error> {
-    let oracle_client = OracleGuardClient::new(env, &config.oracle_guard);
-    if oracle_client.is_safe() {
+    if oracle_is_healthy(env, config) {
         let _ = execute_sweep(env, config)?;
     } else {
         let token_client = token::Client::new(env, &config.asset);

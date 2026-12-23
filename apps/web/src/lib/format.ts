@@ -41,11 +41,20 @@ export function formatRelativeTime(isoDate: string): string {
   return `${Math.floor(diffHr / 24)}d ago`;
 }
 
-export function randomHexHash(length = 64): string {
-  const chars = '0123456789abcdef';
-  let out = '';
-  for (let i = 0; i < length; i++) {
-    out += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return out;
+/** Shows up to 7 decimals, the precision of XLM, without trailing zeros. */
+export function formatXlm(amount: number, maxDecimals = 7): string {
+  return `${amount.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: maxDecimals,
+  })} XLM`;
+}
+
+export const formatBps = (bps: number): string => `${(bps / 100).toFixed(2)}%`;
+
+export function formatDate(isoDate: string): string {
+  return new Date(isoDate).toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
 }

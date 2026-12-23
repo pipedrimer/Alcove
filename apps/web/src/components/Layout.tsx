@@ -1,54 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import type { NavViewId, NetworkMode, WalletProvider } from '../types/treasury';
+import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
+import type { NavViewId, NetworkMode } from '../types/treasury';
+import { explorerContractUrl, VAULT_ID } from '../lib/deployment';
+import { formatAddress, formatXlm } from '../lib/format';
+import { describeReason } from '../lib/safety';
+import { pathForView, ROUTES } from '../store/routes';
 import { useTreasury } from '../store/treasuryStore';
-import { formatAddress, formatCompactUsd, formatNumber } from '../lib/format';
-import { Badge, Button, HoverHint, Modal, ToastStack } from './ui/Primitives';
-
-interface NavItemConfig {
-  id: NavViewId;
-  label: string;
-  hintTitle: string;
-  hint: string;
-}
-
-const NAV_ITEMS: NavItemConfig[] = [
-  {
-    id: 'overview',
-    label: 'Overview',
-    hintTitle: 'Treasury Overview',
-    hint: 'Live omnibus balance, yield growth, money flow map, and recent settlement activity.',
-  },
-  {
-    id: 'factory',
-    label: 'Accounts',
-    hintTitle: 'Virtual Accounts (W...)',
-    hint: 'Create unlimited free CAP-0084 customer deposit addresses backed by one shared vault.',
-  },
-  {
-    id: 'cctp',
-    label: 'Bridge',
-    hintTitle: 'Cross-Chain Bridge',
-    hint: 'Bring USDC from Base, Ethereum, or Arbitrum straight to Stellar with 0 XLM or trustlines.',
-  },
-  {
-    id: 'yield',
-    label: 'Yield',
-    hintTitle: 'Yield & RWA Sleeves',
-    hint: 'Inspect Blend v2.1 and tokenized T-Bill allocations, share index, and sweep thresholds.',
-  },
-  {
-    id: 'oracle',
-    label: 'Safety',
-    hintTitle: 'SEP-40 Safety Shield',
-    hint: 'Test the multi-oracle circuit breaker that halts sweeps on price anomalies while withdrawals stay open.',
-  },
-  {
-    id: 'inspector',
-    label: 'Proofs',
-    hintTitle: 'Live Testnet Proofs',
-    hint: 'Verify live Stellar Protocol 30 contracts and inspect CAP-0084 W... byte structure & CRC16.',
-  },
-];
+import { Badge, Button, CopyChip, Modal, ToastStack } from './ui/Primitives';
 
 function MuxSweepMark() {
   return (
@@ -120,549 +77,360 @@ function MenuGlyph({ open }: { open: boolean }) {
   );
 }
 
+/** A real link: it can be opened in a new tab, and a plain click stays in the app. */
+export function ViewLink({
+  view,
+  className,
+  children,
+  onNavigate,
+  ...rest
+}: {
+  view: NavViewId;
+  className?: string;
+  children: ReactNode;
+  onNavigate?: () => void;
+  'aria-label'?: string;
+}) {
+  const { activeView, setActiveView } = useTreasury();
+  const handleClick = (e: MouseEvent) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    setActiveView(view);
+    onNavigate?.();
+  };
+  return (
+    <a
+      href={pathForView(view)}
+      onClick={handleClick}
+      aria-current={activeView === view ? 'page' : undefined}
+      className={className}
+      {...rest}
+    >
+      {children}
+    </a>
+  );
+}
+
 function NetworkModeToggle({
   networkMode,
   onChange,
-  fullWidth = false,
 }: {
   networkMode: NetworkMode;
   onChange: (mode: NetworkMode) => void;
-  fullWidth?: boolean;
 }) {
-  const isTestnet = networkMode === 'testnet';
-  const isSandbox = networkMode === 'sandbox';
-
+  const options: { mode: NetworkMode; label: string; active: string; dot: string }[] = [
+    { mode: 'testnet', label: 'Live Testnet', active: 'text-[#065F46]', dot: 'bg-[#059669]' },
+    { mode: 'sandbox', label: 'Simulation', active: 'text-[#92400E]', dot: 'bg-[#D97706]' },
+  ];
   return (
     <div
       role="group"
-      aria-label="Network mode"
-      className={`inline-flex items-center rounded-lg border border-[#E6E5DF] bg-[#F3F2EE] p-0.5 ${
-        fullWidth ? 'w-full' : ''
-      }`}
+      aria-label="Data source"
+      className="inline-flex items-center rounded-lg border border-[#E6E5DF] bg-[#F3F2EE] p-0.5"
     >
-      <button
-        type="button"
-        onClick={() => onChange('testnet')}
-        aria-pressed={isTestnet}
-        className={`pressable inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors cursor-pointer ${
-          fullWidth ? 'flex-1' : ''
-        } ${
-          isTestnet
-            ? 'bg-white text-[#065F46] shadow-xs font-semibold'
-            : 'font-medium text-[#6B6B68] hover:text-[#111111]'
-        }`}
-      >
-        {isTestnet && (
-          <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" aria-hidden="true" />
-        )}
-        <span>Testnet</span>
-      </button>
-      <button
-        type="button"
-        onClick={() => onChange('sandbox')}
-        aria-pressed={isSandbox}
-        className={`pressable inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors cursor-pointer ${
-          fullWidth ? 'flex-1' : ''
-        } ${
-          isSandbox
-            ? 'bg-white text-[#92400E] shadow-xs font-semibold'
-            : 'font-medium text-[#6B6B68] hover:text-[#111111]'
-        }`}
-      >
-        {isSandbox && (
-          <span className="h-1.5 w-1.5 rounded-full bg-[#D97706]" aria-hidden="true" />
-        )}
-        <span>Sandbox</span>
-      </button>
+      {options.map(({ mode, label, active, dot }) => {
+        const selected = networkMode === mode;
+        return (
+          <button
+            key={mode}
+            type="button"
+            onClick={() => onChange(mode)}
+            aria-pressed={selected}
+            className={`pressable inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs cursor-pointer ${
+              selected
+                ? `bg-white shadow-xs font-semibold ${active}`
+                : 'font-medium text-[#5C5C58] hover:text-[#111111]'
+            }`}
+          >
+            {selected && <span className={`h-1.5 w-1.5 rounded-full ${dot}`} aria-hidden="true" />}
+            {label}
+          </button>
+        );
+      })}
     </div>
   );
 }
 
-export function Layout({ children }: { children: React.ReactNode }) {
-  const {
-    activeView,
-    setActiveView,
-    networkMode,
-    setNetworkMode,
-    apiConnected,
-    testnetLedger,
-    protocolConfig,
-    wallet,
-    connectWallet,
-    disconnectWallet,
-    oracle,
-    toasts,
-    dismissToast,
-  } = useTreasury();
+function WalletButton() {
+  const { wallet, setWalletModalOpen } = useTreasury();
+  if (!wallet.connected || !wallet.publicKey) {
+    return (
+      <Button variant="primary" size="sm" onClick={() => setWalletModalOpen(true)}>
+        Connect wallet
+      </Button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => setWalletModalOpen(true)}
+      aria-label={`Manage wallet ${formatAddress(wallet.publicKey, 4, 4)}`}
+      className="pressable inline-flex h-8 items-center gap-2 rounded-lg border border-[#DCDCD6] bg-white px-3 text-xs font-medium text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
+    >
+      <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" aria-hidden="true" />
+      <span className="font-mono text-[11.5px]">{formatAddress(wallet.publicKey, 4, 4)}</span>
+    </button>
+  );
+}
 
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [walletModalOpen, setWalletModalOpen] = useState(false);
+function WalletModal() {
+  const { wallet, walletModalOpen, setWalletModalOpen, connectWallet, disconnectWallet } =
+    useTreasury();
+  const optionClass =
+    'pressable flex w-full items-center justify-between gap-4 rounded-xl border border-[#E6E5DF] bg-[#F7F6F3] p-4 text-left hover:border-[#CFCFC8] hover:bg-[#F2F1EC] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed';
+
+  return (
+    <Modal
+      open={walletModalOpen}
+      onClose={() => setWalletModalOpen(false)}
+      title="Testnet wallet"
+      subtitle="Transactions are real but use Stellar Testnet XLM, which has no money value."
+    >
+      <div className="space-y-3">
+        {wallet.connected && wallet.publicKey ? (
+          <>
+            <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-4">
+              <p className="text-xs font-semibold text-[#065F46]">
+                Connected with {wallet.provider === 'varial' ? 'Varial' : 'the browser wallet'}
+              </p>
+              <div className="mt-2">
+                <CopyChip value={wallet.publicKey} display={formatAddress(wallet.publicKey, 12, 12)} />
+              </div>
+              <p className="mt-2 text-xs tabular-nums text-[#5C5C58]">
+                {wallet.xlmBalance === null
+                  ? 'Balance could not be read'
+                  : `${formatXlm(wallet.xlmBalance, 2)} available`}
+              </p>
+            </div>
+            {wallet.provider === 'testnet-burner' && (
+              <p className="text-xs leading-relaxed text-[#5C5C58]">
+                The key is stored only in this browser. If you clear the site data, you can no longer
+                withdraw from accounts this wallet owns. Disconnecting keeps the key.
+              </p>
+            )}
+            <Button
+              variant="secondary"
+              onClick={() => {
+                disconnectWallet();
+                setWalletModalOpen(false);
+              }}
+            >
+              Disconnect
+            </Button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => void connectWallet('testnet-burner')}
+              disabled={wallet.connecting}
+              className={optionClass}
+            >
+              <span>
+                <span className="block text-sm font-semibold text-[#111111]">
+                  Create a free browser wallet
+                </span>
+                <span className="mt-1 block text-xs leading-relaxed text-[#5C5C58]">
+                  No extension needed. Stellar&apos;s Friendbot funds it with Testnet XLM. The key is
+                  stored in this browser, so never send real funds to it.
+                </span>
+              </span>
+              <ChevronRightGlyph className="h-4 w-4 shrink-0 text-[#6B6B66]" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void connectWallet('varial')}
+              disabled={wallet.connecting}
+              className={optionClass}
+            >
+              <span>
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold text-[#111111]">Varial extension</span>
+                  <Badge tone={wallet.varialDetected ? 'emerald' : 'neutral'}>
+                    {wallet.varialDetected ? 'Detected' : 'Not detected'}
+                  </Badge>
+                </span>
+                <span className="mt-1 block text-xs leading-relaxed text-[#5C5C58]">
+                  Stellar browser wallet, formerly Freighter. Set it to Testnet first.
+                </span>
+              </span>
+              <ChevronRightGlyph className="h-4 w-4 shrink-0 text-[#6B6B66]" />
+            </button>
+          </>
+        )}
+        <div aria-live="polite">
+          {wallet.connecting && (
+            <p className="text-xs text-[#5C5C58]">Connecting… funding a new wallet takes a few seconds.</p>
+          )}
+          {wallet.error && (
+            <p className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#B91C1C]">
+              {wallet.error}
+            </p>
+          )}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+export function Layout({ children }: { children: ReactNode }) {
+  const { activeView, networkMode, setNetworkMode, live, sandbox, toasts, dismissToast } =
+    useTreasury();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const isTestnet = networkMode === 'testnet';
+  const tripReason = isTestnet
+    ? live.oracle && !live.oracle.isSafe
+      ? live.oracle.reasonCode
+      : null
+    : sandbox.tripReason;
 
   useEffect(() => {
-    if (!mobileNavOpen) return;
+    if (!menuOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMobileNavOpen(false);
+      if (e.key === 'Escape') setMenuOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mobileNavOpen]);
+  }, [menuOpen]);
 
-  const handleSelectView = (view: NavViewId) => {
-    setActiveView(view);
-    setMobileNavOpen(false);
-  };
-
-  const handleConnect = async (provider: WalletProvider) => {
-    await connectWallet(provider);
-    setWalletModalOpen(false);
-  };
-
-  const vaultShortId = formatAddress(protocolConfig.omnibusVaultId, 4, 4);
-  const isLiveSigner =
-    wallet.provider === 'varial' || wallet.provider === 'testnet-burner';
-  const showConnectedWalletPill =
-    wallet.connected &&
-    Boolean(wallet.publicKey) &&
-    (networkMode === 'sandbox' || isLiveSigner);
-  const showConnectSignerPill =
-    networkMode === 'testnet' &&
-    wallet.connected &&
-    Boolean(wallet.publicKey) &&
-    !isLiveSigner;
+  const navLinks = (linkClass: string) =>
+    ROUTES.map((route) => (
+      <ViewLink
+        key={route.id}
+        view={route.id}
+        onNavigate={() => setMenuOpen(false)}
+        className={`pressable inline-flex items-center gap-1.5 rounded-lg ${linkClass} ${
+          activeView === route.id
+            ? 'bg-[#F2F1EC] text-[#111111] font-semibold'
+            : 'text-[#5C5C58] font-medium hover:text-[#111111] hover:bg-[#F7F6F3]'
+        }`}
+      >
+        {route.label}
+        {route.id === 'oracle' && tripReason && (
+          <>
+            <span className="h-1.5 w-1.5 rounded-full bg-[#DC2626]" aria-hidden="true" />
+            <span className="sr-only">(sweeps stopped)</span>
+          </>
+        )}
+      </ViewLink>
+    ));
 
   return (
-    <div className="min-h-[100dvh] flex flex-col bg-[#F7F6F3] text-[#111111] overflow-x-clip">
-      {/* Accessible Skip Link — strictly sr-only until keyboard focused */}
+    <div className="flex min-h-[100dvh] flex-col overflow-x-clip bg-[#F7F6F3] text-[#111111]">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-[#111111] focus:px-4 focus:py-2 focus:text-white focus:text-sm focus:font-medium"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-[#111111] focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-white"
       >
         Skip to main content
       </a>
 
-      {/* Sticky 64px Pure White Editorial Header */}
-      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-[#E6E5DF]">
-        <div className="h-16 max-w-[1160px] mx-auto px-4 sm:px-6 flex items-center justify-between gap-2 sm:gap-6">
-          {/* Left: Brand Mark & Wordmark */}
-          <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => handleSelectView('overview')}
-              className="pressable inline-flex items-center gap-2.5 text-left cursor-pointer rounded-lg py-1"
-              aria-label="MuxSweep home"
-            >
-              <MuxSweepMark />
-              <span className="text-[15px] font-semibold tracking-[-0.015em] text-[#111111]">
-                MuxSweep
-              </span>
-            </button>
-          </div>
-
-          {/* Center: 6 Clean Single-Word Nav Items */}
-          <nav
-            aria-label="Primary treasury navigation"
-            className="hidden md:flex items-center gap-1"
+      <header className="sticky top-0 z-30 border-b border-[#E6E5DF] bg-white/90 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-[1160px] items-center justify-between gap-3 px-4 sm:px-6">
+          <ViewLink
+            view="overview"
+            aria-label="MuxSweep home"
+            onNavigate={() => setMenuOpen(false)}
+            className="pressable inline-flex shrink-0 items-center gap-2.5 rounded-lg py-1"
           >
-            {NAV_ITEMS.map((item) => {
-              const isActive = activeView === item.id;
-              const showTrippedDot = item.id === 'oracle' && oracle.circuitBreakerTripped;
+            <MuxSweepMark />
+            <span className="text-[15px] font-semibold tracking-[-0.015em]">MuxSweep</span>
+          </ViewLink>
 
-              return (
-                <HoverHint
-                  key={item.id}
-                  position="bottom"
-                  align="center"
-                  title={item.hintTitle}
-                  hint={item.hint}
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleSelectView(item.id)}
-                    aria-current={isActive ? 'page' : undefined}
-                    className={`pressable relative inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13.5px] cursor-pointer ${
-                      isActive
-                        ? 'bg-[#F2F1EC] text-[#111111] font-semibold'
-                        : 'text-[#5C5C58] font-medium hover:text-[#111111] hover:bg-[#F7F6F3]'
-                    }`}
-                  >
-                    <span>{item.label}</span>
-                    {showTrippedDot && (
-                      <span
-                        className="h-1.5 w-1.5 rounded-full bg-[#DC2626]"
-                        aria-label="Safety shield active"
-                      />
-                    )}
-                  </button>
-                </HoverHint>
-              );
-            })}
+          <nav aria-label="Main" className="hidden items-center gap-1 lg:flex">
+            {navLinks('px-3 py-1.5 text-[13.5px]')}
           </nav>
 
-          {/* Right: Environment Toggle + Wallet Pill + Mobile Menu */}
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-            <HoverHint
-              position="bottom"
-              align="right"
-              title="Testnet vs. Sandbox"
-              hint="Live Testnet reads and signs against real Stellar Soroban Protocol 30 RPC. Sandbox runs the pre-mainnet multi-dollar simulator."
-              className="hidden md:inline-flex"
-            >
-              <NetworkModeToggle
-                networkMode={networkMode}
-                onChange={setNetworkMode}
-              />
-            </HoverHint>
-
-            {showConnectedWalletPill && wallet.publicKey ? (
-              <HoverHint
-                position="bottom"
-                align="right"
-                title={
-                  networkMode === 'testnet'
-                    ? 'Connected Live Testnet Signer'
-                    : 'Connected Stellar Signer'
-                }
-                hint="Inspect balances, switch between Varial / Friendbot Testnet Wallet / MetaMask Stellar Snap / Demo signer, or disconnect."
-              >
-                <button
-                  type="button"
-                  onClick={() => setWalletModalOpen(true)}
-                  aria-label="Manage connected Stellar wallet"
-                  className="pressable inline-flex items-center gap-1.5 sm:gap-2 h-8 rounded-lg border border-[#DCDCD6] bg-white px-2.5 sm:px-3 text-xs font-medium text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
-                >
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" aria-hidden="true" />
-                  <span className="font-mono text-[11.5px] tabular-nums">
-                    {formatAddress(wallet.publicKey, 4, 4)}
-                  </span>
-                </button>
-              </HoverHint>
-            ) : showConnectSignerPill ? (
-              <HoverHint
-                position="bottom"
-                align="right"
-                title="Live Testnet Signer Required"
-                hint="Demo Signer is sandbox-only. Connect Varial Wallet or create a 1-click Friendbot Testnet Wallet to sign live Soroban transactions."
-              >
-                <button
-                  type="button"
-                  onClick={() => setWalletModalOpen(true)}
-                  aria-label="Connect live Testnet signer"
-                  className="pressable inline-flex items-center gap-1.5 sm:gap-2 h-8 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-2.5 sm:px-3 text-xs font-medium text-[#92400E] hover:border-[#FCD34D] hover:bg-[#FEF3C7]/70 cursor-pointer"
-                >
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#D97706]" aria-hidden="true" />
-                  <span className="sm:hidden">Signer</span>
-                  <span className="hidden sm:inline">Connect Signer</span>
-                </button>
-              </HoverHint>
-            ) : (
-              <HoverHint
-                position="bottom"
-                align="right"
-                title="Connect Stellar Wallet"
-                hint="Sign in with Varial Wallet, a 1-click Friendbot Testnet Wallet, MetaMask Stellar Snap, or the demo signer."
-              >
-                <Button
-                  variant="primary"
-                  size="sm"
-                  className="!px-2.5 sm:!px-3"
-                  onClick={() => setWalletModalOpen(true)}
-                >
-                  <span className="sm:hidden">Signer</span>
-                  <span className="hidden sm:inline">Connect Wallet</span>
-                </Button>
-              </HoverHint>
-            )}
-
+          <div className="flex shrink-0 items-center gap-2.5">
+            <div className="hidden sm:block">
+              <NetworkModeToggle networkMode={networkMode} onChange={setNetworkMode} />
+            </div>
+            <WalletButton />
             <button
               type="button"
-              onClick={() => setMobileNavOpen((prev) => !prev)}
-              aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
-              aria-expanded={mobileNavOpen}
-              className="pressable inline-flex md:hidden h-8 w-8 items-center justify-center rounded-lg border border-[#E6E5DF] bg-white text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+              aria-expanded={menuOpen}
+              aria-controls="mobile-menu"
+              className="pressable inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E6E5DF] bg-white hover:bg-[#F5F4F0] cursor-pointer lg:hidden"
             >
-              <MenuGlyph open={mobileNavOpen} />
+              <MenuGlyph open={menuOpen} />
             </button>
           </div>
         </div>
 
-        {/* Mobile Compact Control Strip (Network Toggle + Scrollable 6-Tab Pill Bar) */}
-        <div className="md:hidden border-t border-[#EFECE6] bg-[#FAF9F6]">
-          <div className="px-4 py-2 flex items-center justify-between gap-2">
-            <div className="shrink-0">
-              <NetworkModeToggle
-                networkMode={networkMode}
-                onChange={setNetworkMode}
-              />
-            </div>
-            <nav
-              aria-label="Quick mobile treasury navigation"
-              className="min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-            >
-              {NAV_ITEMS.map((item) => {
-                const isActive = activeView === item.id;
-                const showTrippedDot = item.id === 'oracle' && oracle.circuitBreakerTripped;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleSelectView(item.id)}
-                    aria-current={isActive ? 'page' : undefined}
-                    className={`pressable shrink-0 inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md transition-colors cursor-pointer ${
-                      isActive
-                        ? 'bg-[#111111] text-white font-semibold'
-                        : 'text-[#5C5C58] font-medium hover:bg-[#EFECE6] hover:text-[#111111]'
-                    }`}
-                  >
-                    <span>{item.label}</span>
-                    {showTrippedDot && (
-                      <span
-                        className="h-1.5 w-1.5 rounded-full bg-[#DC2626]"
-                        aria-label="Safety shield active"
-                      />
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-          </div>
+        <div className="flex justify-center border-t border-[#EFECE6] bg-[#FAF9F6] px-4 py-2 sm:hidden">
+          <NetworkModeToggle networkMode={networkMode} onChange={setNetworkMode} />
         </div>
 
-        {/* Mobile Navigation Menu */}
-        {mobileNavOpen && (
+        {menuOpen && (
           <nav
-            aria-label="Mobile treasury navigation"
-            className="md:hidden border-t border-[#E6E5DF] bg-white px-4 sm:px-6 py-3 space-y-3"
+            id="mobile-menu"
+            aria-label="Main"
+            className="grid grid-cols-2 gap-1.5 border-t border-[#E6E5DF] bg-white px-4 py-3 sm:px-6 lg:hidden"
           >
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-[11px] font-medium uppercase tracking-wider text-[#8A8A84]">
-                Network
-              </span>
-              <NetworkModeToggle
-                networkMode={networkMode}
-                onChange={setNetworkMode}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {NAV_ITEMS.map((item) => {
-                const isActive = activeView === item.id;
-                const showTrippedDot = item.id === 'oracle' && oracle.circuitBreakerTripped;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleSelectView(item.id)}
-                    aria-current={isActive ? 'page' : undefined}
-                    className={`pressable flex items-center justify-between rounded-lg px-3 py-2 text-sm text-left cursor-pointer ${
-                      isActive
-                        ? 'bg-[#F2F1EC] text-[#111111] font-semibold'
-                        : 'text-[#5C5C58] font-medium hover:bg-[#F7F6F3] hover:text-[#111111]'
-                    }`}
-                  >
-                    <span>{item.label}</span>
-                    {showTrippedDot && (
-                      <span
-                        className="h-1.5 w-1.5 rounded-full bg-[#DC2626]"
-                        aria-label="Safety shield active"
-                      />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+            {navLinks('px-3 py-2.5 text-sm')}
           </nav>
         )}
       </header>
 
-      {/* Circuit Breaker Alert Strip (only when tripped) */}
-      {oracle.circuitBreakerTripped && (
-        <div
-          role="alert"
-          aria-live="assertive"
-          className="bg-[#FEF2F2] border-b border-[#FECACA] text-[#991B1B]"
-        >
-          <div className="max-w-[1160px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-[13px]">
-            <p className="m-0 leading-snug">
-              Safety Shield active — automatic yield sweeps are paused while oracle prices diverge.
-              Your withdrawals remain 100% open.
+      {!isTestnet && (
+        <div className="border-b border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]">
+          <p className="mx-auto max-w-[1160px] px-4 py-2 text-[13px] sm:px-6">
+            Simulation: sample customers and amounts. Nothing here is on a blockchain.
+          </p>
+        </div>
+      )}
+
+      {tripReason && (
+        <div role="alert" className="border-b border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]">
+          <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2.5 text-[13px] sm:px-6">
+            <p>
+              Sweeps are stopped. {describeReason(tripReason)} Withdrawals still work.
             </p>
-            <button
-              type="button"
-              onClick={() => handleSelectView('oracle')}
-              className="pressable inline-flex items-center gap-1 font-semibold text-[#B91C1C] underline underline-offset-4 hover:text-[#7F1D1D] cursor-pointer shrink-0"
+            <ViewLink
+              view="oracle"
+              className="shrink-0 font-semibold text-[#B91C1C] underline underline-offset-4 hover:text-[#7F1D1D]"
             >
-              <span>Inspect Shield</span>
-              <ChevronRightGlyph className="h-3.5 w-3.5" />
-            </button>
+              See the safety check
+            </ViewLink>
           </div>
         </div>
       )}
 
-      {/* Main Content Container */}
       <main
         id="main-content"
         tabIndex={-1}
-        className="max-w-[1160px] w-full flex-1 mx-auto px-4 sm:px-6 py-6 sm:py-10 focus:outline-none"
+        className="mx-auto w-full max-w-[1160px] flex-1 px-4 py-6 focus:outline-none sm:px-6 sm:py-10"
       >
         {children}
       </main>
 
-      {/* Minimal 1-Line Clean Editorial Footer */}
-      <footer className="border-t border-[#E6E5DF] bg-[#F7F6F3]">
-        <div className="max-w-[1160px] mx-auto px-4 sm:px-6 py-6 flex flex-wrap items-center justify-between gap-2 text-xs text-[#8A8A84]">
-          <p className="m-0">
-            MuxSweep · Built on Stellar Protocol 30 (CAP-0084) · Live Testnet Vault{' '}
-            <span className="font-mono text-[#5C5C58]">{vaultShortId}</span>
+      <footer className="border-t border-[#E6E5DF]">
+        <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-2 px-4 py-6 text-xs text-[#6B6B66] sm:px-6">
+          <p>
+            MuxSweep is a hackathon project on Stellar Testnet. Vault{' '}
+            <a
+              href={explorerContractUrl(VAULT_ID)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-mono text-[#1D4ED8] hover:underline"
+            >
+              {formatAddress(VAULT_ID, 4, 4)} ↗
+            </a>
           </p>
-
-          <p
-            className={`m-0 inline-flex items-center gap-1.5 tabular-nums ${
-              apiConnected || testnetLedger !== null ? 'text-[#065F46]' : 'text-[#92400E]'
-            }`}
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                apiConnected || testnetLedger !== null ? 'bg-[#059669]' : 'bg-[#D97706]'
-              }`}
-              aria-hidden="true"
-            />
-            {apiConnected ? (
-              <span>
-                API live :4001
-                {testnetLedger !== null
-                  ? ` · Testnet ledger #${testnetLedger.toLocaleString('en-US')}`
-                  : ''}
-              </span>
-            ) : testnetLedger !== null ? (
-              <span>
-                Live Soroban Testnet RPC · Ledger #{testnetLedger.toLocaleString('en-US')}
-              </span>
-            ) : (
-              <span>Connecting to Stellar Testnet RPC…</span>
-            )}
+          <p className="tabular-nums">
+            {!isTestnet
+              ? 'Simulation'
+              : live.status === 'error'
+                ? 'Stellar Testnet could not be read. Retrying.'
+                : live.ledger === null
+                  ? 'Reading Stellar Testnet…'
+                  : `Stellar Testnet ledger ${live.ledger.toLocaleString('en-US')}`}
           </p>
         </div>
       </footer>
 
-      {/* Clean Editorial Wallet Connection Modal */}
-      <Modal
-        open={walletModalOpen}
-        onClose={() => setWalletModalOpen(false)}
-        title="Stellar Treasury Signer"
-        subtitle="Connect Varial (formerly Freighter), MetaMask Stellar Snap, or use the built-in institutional signer."
-      >
-        <div className="space-y-3">
-          {wallet.connected && wallet.publicKey && (
-            <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#065F46]">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" aria-hidden="true" />
-                    <span>Connected ({wallet.provider})</span>
-                  </div>
-                  <p className="mt-1 truncate font-mono text-xs text-[#111111]">
-                    {wallet.publicKey}
-                  </p>
-                  <p className="mt-0.5 text-[11.5px] text-[#5C5C58] tabular-nums">
-                    {wallet.network} · {formatNumber(wallet.xlmBalance, 1)} XLM ·{' '}
-                    {formatCompactUsd(wallet.usdcBalance)} USDC
-                  </p>
-                </div>
-                <Button
-                  variant="danger"
-                  size="sm"
-                  onClick={() => {
-                    disconnectWallet();
-                    setWalletModalOpen(false);
-                  }}
-                >
-                  Disconnect
-                </Button>
-              </div>
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={() => void handleConnect('varial')}
-            disabled={wallet.connecting}
-            className="pressable flex w-full items-center justify-between gap-4 rounded-xl border border-[#E6E5DF] bg-[#F7F6F3] p-4 text-left hover:border-[#CFCFC8] hover:bg-[#F2F1EC] cursor-pointer disabled:opacity-50"
-          >
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold text-[#111111]">Varial Wallet</span>
-                <Badge tone={wallet.varialDetected ? 'emerald' : 'cyan'}>
-                  {wallet.varialDetected ? 'Detected' : '@stellar/varial-sdk v7'}
-                </Badge>
-              </div>
-              <p className="mt-1 text-xs leading-relaxed text-[#5C5C58]">
-                Official Stellar Soroban browser wallet. Signs real live Testnet transactions directly.
-              </p>
-            </div>
-            <ChevronRightGlyph className="h-4 w-4 shrink-0 text-[#8A8A84]" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleConnect('testnet-burner')}
-            disabled={wallet.connecting}
-            className="pressable flex w-full items-center justify-between gap-4 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-4 text-left hover:border-[#6EE7B7] hover:bg-[#D1FAE5]/60 cursor-pointer disabled:opacity-50"
-          >
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold text-[#065F46]">
-                  Create &amp; Fund Live Testnet Wallet (Friendbot)
-                </span>
-                <Badge tone="emerald">Real On-Chain · 10,000 XLM</Badge>
-              </div>
-              <p className="mt-1 text-xs leading-relaxed text-[#065F46]/85">
-                No extension needed. Generates a session Testnet keypair funded live via Stellar Friendbot so you can sign real Soroban transactions right now.
-              </p>
-            </div>
-            <ChevronRightGlyph className="h-4 w-4 shrink-0 text-[#065F46]" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleConnect('metamask-stellar')}
-            disabled={wallet.connecting}
-            className="pressable flex w-full items-center justify-between gap-4 rounded-xl border border-[#E6E5DF] bg-[#F7F6F3] p-4 text-left hover:border-[#CFCFC8] hover:bg-[#F2F1EC] cursor-pointer disabled:opacity-50"
-          >
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold text-[#111111]">
-                  MetaMask Stellar Snap
-                </span>
-                <Badge tone="neutral">Cross-Chain EVM + XLM</Badge>
-              </div>
-              <p className="mt-1 text-xs leading-relaxed text-[#5C5C58]">
-                Sign Base Sepolia CCTP burns and Stellar receive hooks from one wallet.
-              </p>
-            </div>
-            <ChevronRightGlyph className="h-4 w-4 shrink-0 text-[#8A8A84]" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleConnect('demo')}
-            disabled={wallet.connecting}
-            className="pressable flex w-full items-center justify-between gap-4 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-4 text-left hover:border-[#FCD34D] hover:bg-[#FEF3C7]/60 cursor-pointer disabled:opacity-50"
-          >
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold text-[#111111]">
-                  Institutional Demo Signer
-                </span>
-                <Badge tone="gold">Instant Demo</Badge>
-              </div>
-              <p className="mt-1 text-xs leading-relaxed text-[#5C5C58]">
-                Pre-funded Testnet treasury keypair for immediate full-stack demonstrations.
-              </p>
-            </div>
-            <ChevronRightGlyph className="h-4 w-4 shrink-0 text-[#92400E]" />
-          </button>
-        </div>
-      </Modal>
-
+      <WalletModal />
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
