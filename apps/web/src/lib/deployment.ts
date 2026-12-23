@@ -7,7 +7,7 @@ import type { ActivityType } from '../types/alcove';
  * hard-code IDs or hashes elsewhere.
  */
 
-export const REPO_URL = 'https://github.com/pipedrimer/muxsweep';
+export const REPO_URL = 'https://github.com/pipedrimer/alcove';
 export const RPC_URL = manifest.rpcUrl;
 export const EXPLORER_BASE = manifest.explorerBaseUrl;
 export const explorerTxUrl = (hash: string) => `${EXPLORER_BASE}/tx/${hash}`;
