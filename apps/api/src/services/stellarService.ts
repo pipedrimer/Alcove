@@ -21,8 +21,8 @@ const DEFAULT_XLM_SAC = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYS
 
 // Spec-valid deterministic Soroban C... contract IDs used when config/deployments.json
 // does not yet contain live deployed Testnet contract IDs.
-const FALLBACK_VAULT_CONTRACT_ID = deterministicContractIdFromSeed('muxsweep-omnibus-vault-v1');
-const FALLBACK_ORACLE_CONTRACT_ID = deterministicContractIdFromSeed('muxsweep-sep40-oracle-guard-v1');
+const FALLBACK_VAULT_CONTRACT_ID = deterministicContractIdFromSeed('alcove-omnibus-vault-v1');
+const FALLBACK_ORACLE_CONTRACT_ID = deterministicContractIdFromSeed('alcove-sep40-oracle-guard-v1');
 
 interface RawDeploymentsFile {
   network?: string;

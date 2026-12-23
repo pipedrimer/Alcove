@@ -9,12 +9,12 @@ export interface RouteInfo {
 }
 
 export const ROUTES: RouteInfo[] = [
-  { id: 'overview', path: '/', label: 'Overview', title: 'MuxSweep: balances only your customers can withdraw' },
-  { id: 'factory', path: '/accounts', label: 'Accounts', title: 'Accounts | MuxSweep' },
-  { id: 'cctp', path: '/bridge', label: 'Bridge', title: 'Bridge simulation | MuxSweep' },
-  { id: 'yield', path: '/yield', label: 'Yield', title: 'Yield | MuxSweep' },
-  { id: 'oracle', path: '/safety', label: 'Safety', title: 'Safety | MuxSweep' },
-  { id: 'inspector', path: '/proofs', label: 'Proofs', title: 'Proofs | MuxSweep' },
+  { id: 'overview', path: '/', label: 'Overview', title: 'Alcove: balances only your customers can withdraw' },
+  { id: 'factory', path: '/accounts', label: 'Accounts', title: 'Accounts | Alcove' },
+  { id: 'cctp', path: '/bridge', label: 'Bridge', title: 'Bridge simulation | Alcove' },
+  { id: 'yield', path: '/yield', label: 'Yield', title: 'Yield | Alcove' },
+  { id: 'oracle', path: '/safety', label: 'Safety', title: 'Safety | Alcove' },
+  { id: 'inspector', path: '/proofs', label: 'Proofs', title: 'Proofs | Alcove' },
 ];
 
 export const pathForView = (id: NavViewId): string =>
@@ -35,7 +35,7 @@ export function useRoute(): [NavViewId, (view: NavViewId) => void] {
   }, []);
 
   useEffect(() => {
-    document.title = ROUTES.find((route) => route.id === view)?.title ?? 'MuxSweep';
+    document.title = ROUTES.find((route) => route.id === view)?.title ?? 'Alcove';
   }, [view]);
 
   const navigate = useCallback((next: NavViewId) => {

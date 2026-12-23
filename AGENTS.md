@@ -1,13 +1,13 @@
-# AGENTS.md — MuxSweep Developer, Judge & AI Agent Guide
+# AGENTS.md — Alcove Developer, Judge & AI Agent Guide
 
-This file gives **Stellar Hacks: Full Orbit** judges and AI coding agents an exact, verified map of the **MuxSweep** repository, build/test commands, API endpoints, safety invariants, and live Stellar Testnet verification commands.
+This file gives **Stellar Hacks: Full Orbit** judges and AI coding agents an exact, verified map of the **Alcove** repository, build/test commands, API endpoints, safety invariants, and live Stellar Testnet verification commands.
 
 ---
 
 ## 1. Repository Layout
 
 ```text
-muxsweep/
+alcove/
 ├── Cargo.toml                         # Rust workspace for the 3 Soroban contracts
 ├── README.md                          # What it does, Testnet proofs, limits, path to Mainnet
 ├── AGENTS.md                          # This guide
@@ -165,7 +165,7 @@ curl -s http://localhost:4001/api/health
 
 ## 5. Live Stellar Testnet Verification Commands
 
-All commands below use `--send no` (read-only simulation against live Testnet RPC) and require **no secret keys**. Live hosted frontend: **https://muxsweep.netlify.app**.
+All commands below use `--send no` (read-only simulation against live Testnet RPC) and require **no secret keys**. Live hosted frontend: **https://usealcove.netlify.app**.
 
 ### Deployed Testnet Contract IDs
 - **`OmnibusVault`:** `CCYPDX5XOYMJIMK5MQJUCF774BRQ7YC53X7YIMPGVGBAJ7SEHTVKVLXY`

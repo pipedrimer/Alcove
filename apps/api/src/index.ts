@@ -153,7 +153,7 @@ app.get('/api/health', async (_req: Request, res: Response) => {
 
   res.json({
     ok: true,
-    service: 'muxsweep-api',
+    service: 'alcove-api',
     version: '1.0.0',
     mode: latestState.mode,
     notice:
@@ -467,9 +467,9 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 });
 
 const server = app.listen(PORT, () => {
-  console.log(`[muxsweep-api] Listening on http://localhost:${PORT}`);
-  console.log(`[muxsweep-api] Vault Contract: ${stellarService.getVaultContractId()}`);
-  console.log(`[muxsweep-api] CCTP Forwarder (Domain 27): ${stellarService.getCctpForwarderContractId()}`);
+  console.log(`[alcove-api] Listening on http://localhost:${PORT}`);
+  console.log(`[alcove-api] Vault Contract: ${stellarService.getVaultContractId()}`);
+  console.log(`[alcove-api] CCTP Forwarder (Domain 27): ${stellarService.getCctpForwarderContractId()}`);
 });
 
 export function shutdown(exitProcess = true): Promise<void> {

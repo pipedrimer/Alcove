@@ -2,7 +2,7 @@
 name = "omnibus_vault"
 version = "0.1.0"
 edition = "2021"
-description = "MuxSweep CAP-0084 W... Muxed Omnibus Vault with O(1) share-index yield accounting, CCTP settlement hook, and Oracle Circuit Breaker"
+description = "Alcove CAP-0084 W... Muxed Omnibus Vault with O(1) share-index yield accounting, CCTP settlement hook, and Oracle Circuit Breaker"
 publish = false
 
 [lib]

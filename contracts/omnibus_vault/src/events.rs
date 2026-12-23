@@ -1,6 +1,7 @@
 use soroban_sdk::{contractevent, Address, BytesN, Symbol};
 
 /// Emitted whenever a deposit is credited to a virtual `W...` sub-account.
+// The topic `muxsweep` is the former project name. The deployed contracts emit it, so it stays.
 #[contractevent(topics = ["muxsweep", "deposit_muxed"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DepositMuxedEvent {

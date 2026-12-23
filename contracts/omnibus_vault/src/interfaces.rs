@@ -15,7 +15,7 @@ pub struct SafetyReport {
     pub tripped_at: u64,
 }
 
-/// Cross-contract client interface for MuxSweep's `oracle_guard` SEP-40 circuit breaker.
+/// Cross-contract client interface for Alcove's `oracle_guard` SEP-40 circuit breaker.
 ///
 /// Detects two price feeds that disagree, drift from $1.00, jump or get too old.
 #[contractclient(name = "OracleGuardClient")]
@@ -27,7 +27,7 @@ pub trait OracleGuardInterface {
     fn is_safe(env: Env) -> bool;
 }
 
-/// Cross-contract client interface for MuxSweep's pluggable `yield_adapter`
+/// Cross-contract client interface for Alcove's pluggable `yield_adapter`
 /// (Blend Protocol v2.1 / DeFindex compatible).
 #[contractclient(name = "YieldAdapterClient")]
 pub trait YieldAdapterInterface {

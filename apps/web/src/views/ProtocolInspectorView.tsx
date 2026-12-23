@@ -105,7 +105,7 @@ function AddressInspector() {
         {
           label: 'Contract',
           value: formatAddress(result.contractId, 8, 8),
-          note: result.contractId === VAULT_ID ? 'This is the MuxSweep vault' : 'Not the MuxSweep vault',
+          note: result.contractId === VAULT_ID ? 'This is the Alcove vault' : 'Not the Alcove vault',
         },
         { label: 'Account number', value: result.muxIdDecimal, note: result.muxIdHex },
         { label: 'Checksum', value: result.crc16Hex, note: 'Matches, so there is no typing error' },
@@ -250,7 +250,7 @@ export function ProtocolInspectorView() {
       </PageHeader>
 
       <Panel className="p-5 sm:p-6">
-        <h2 className="text-base font-semibold">MuxSweep contracts</h2>
+        <h2 className="text-base font-semibold">Alcove contracts</h2>
         <div className="mt-1">
           <ContractList items={OWN_CONTRACTS} />
         </div>

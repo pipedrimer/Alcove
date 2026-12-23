@@ -5,8 +5,8 @@ import type { WalletProvider, WalletState } from '../types/treasury';
  * The browser wallet holds free Testnet XLM only. Its key is kept in localStorage so that the
  * owner of an account can still withdraw after closing the tab.
  */
-const BROWSER_WALLET_KEY = 'muxsweep_testnet_burner_secret_v1';
-const LAST_PROVIDER_KEY = 'muxsweep_last_wallet_v1';
+const BROWSER_WALLET_KEY = 'alcove_testnet_burner_secret_v1';
+const LAST_PROVIDER_KEY = 'alcove_last_wallet_v1';
 const HORIZON_TESTNET = 'https://horizon-testnet.stellar.org';
 
 export const DISCONNECTED_WALLET: WalletState = {

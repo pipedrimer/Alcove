@@ -53,8 +53,8 @@ import { useRoute } from './routes';
 
 const REFRESH_MS = 30_000;
 const BRIDGE_STAGE_MS = 1_800;
-const ACCOUNTS_KEY = `muxsweep_accounts_${VAULT_ID}`;
-const EVENTS_KEY = `muxsweep_events_${VAULT_ID}`;
+const ACCOUNTS_KEY = `alcove_accounts_${VAULT_ID}`;
+const EVENTS_KEY = `alcove_events_${VAULT_ID}`;
 
 export const MAX_TESTNET_ACCOUNTS = 50;
 

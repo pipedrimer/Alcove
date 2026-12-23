@@ -7,7 +7,7 @@ import { pathForView, ROUTES } from '../store/routes';
 import { useTreasury } from '../store/treasuryStore';
 import { Badge, Button, CopyChip, Modal, ToastStack } from './ui/Primitives';
 
-function MuxSweepMark() {
+function AlcoveMark() {
   return (
     <svg
       width="26"
@@ -19,19 +19,13 @@ function MuxSweepMark() {
     >
       <rect width="28" height="28" rx="7" fill="#111111" />
       <path
-        d="M7.5 18.5V9.5L11.75 15L16 9.5V18.5"
+        d="M8.5 20.5V13.5a5.5 5.5 0 0 1 11 0V20.5"
         stroke="#FFFFFF"
         strokeWidth="1.9"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx="20.25" cy="10.25" r="1.75" fill="#FFFFFF" />
-      <path
-        d="M18.75 18.5H21.75"
-        stroke="#FFFFFF"
-        strokeWidth="1.9"
-        strokeLinecap="round"
-      />
+      <circle cx="14" cy="16.5" r="2" fill="#FFFFFF" />
     </svg>
   );
 }
@@ -328,12 +322,12 @@ export function Layout({ children }: { children: ReactNode }) {
         <div className="mx-auto flex h-16 max-w-[1160px] items-center justify-between gap-3 px-4 sm:px-6">
           <ViewLink
             view="overview"
-            aria-label="MuxSweep home"
+            aria-label="Alcove home"
             onNavigate={() => setMenuOpen(false)}
             className="pressable inline-flex shrink-0 items-center gap-2.5 rounded-lg py-1"
           >
-            <MuxSweepMark />
-            <span className="text-[15px] font-semibold tracking-[-0.015em]">MuxSweep</span>
+            <AlcoveMark />
+            <span className="text-[15px] font-semibold tracking-[-0.015em]">Alcove</span>
           </ViewLink>
 
           <nav aria-label="Main" className="hidden items-center gap-1 lg:flex">
@@ -408,7 +402,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <footer className="border-t border-[#E6E5DF]">
         <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-2 px-4 py-6 text-xs text-[#6B6B66] sm:px-6">
           <p>
-            MuxSweep is a hackathon project on Stellar Testnet. Vault{' '}
+            Alcove is a hackathon project on Stellar Testnet. Vault{' '}
             <a
               href={explorerContractUrl(VAULT_ID)}
               target="_blank"

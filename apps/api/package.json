@@ -1,8 +1,8 @@
 {
-  "name": "@muxsweep/api",
+  "name": "@alcove/api",
   "version": "1.0.0",
   "private": true,
-  "description": "MuxSweep Backend API — CAP-0084 Muxed Contract StrKey Codec, Circle CCTP Domain 27 Bridge, Stellar Testnet RPC Reconciler & Treasury Engine",
+  "description": "Alcove Backend API — CAP-0084 Muxed Contract StrKey Codec, Circle CCTP Domain 27 Bridge, Stellar Testnet RPC Reconciler & Treasury Engine",
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",

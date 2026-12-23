@@ -102,7 +102,7 @@ export function OverviewView() {
             spend, lose or freeze the money. Customers only have the platform&apos;s word.
           </p>
           <p className="mt-3 max-w-xl text-base leading-relaxed text-[#111111]">
-            MuxSweep gives each customer a balance that only they can withdraw, without a separate
+            Alcove gives each customer a balance that only they can withdraw, without a separate
             contract for each one. Each has their own <WAddressTerm /> address into one shared vault,
             and the money earns interest while it waits.
           </p>
@@ -300,7 +300,7 @@ export function OverviewView() {
 
       <section aria-labelledby="why" className="grid gap-6 md:grid-cols-3">
         <h2 id="why" className="font-editorial text-3xl md:col-span-3">
-          Why MuxSweep
+          Why Alcove
         </h2>
         <div>
           <h3 className="text-[15px] font-semibold">Only the owner can withdraw</h3>

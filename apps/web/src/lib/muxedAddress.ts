@@ -270,7 +270,7 @@ export function isValidMuxedContractAddress(wAddress: string): boolean {
   return inspectMuxedContractAddress(wAddress).valid;
 }
 
-/** External Testnet contracts. MuxSweep's own contract IDs come from `./deployment`. */
+/** External Testnet contracts. Alcove's own contract IDs come from `./deployment`. */
 export const EXTERNAL_CONTRACT_IDS = {
   // Circle CCTP on Stellar Testnet (Domain 27)
   cctpForwarder: 'CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ',

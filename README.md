@@ -1,20 +1,20 @@
-# MuxSweep
+# Alcove
 
-[![live-demo](https://img.shields.io/badge/Live%20Demo-muxsweep.netlify.app-065f46)](https://muxsweep.netlify.app)
+[![live-demo](https://img.shields.io/badge/Live%20Demo-usealcove.netlify.app-065f46)](https://usealcove.netlify.app)
 [![track](https://img.shields.io/badge/Stellar%20Hacks-Full%20Orbit%202026-111111)](#for-the-judges)
 [![testnet](https://img.shields.io/badge/Stellar%20Testnet-3%20contracts-065f46)](#live-on-stellar-testnet)
 [![verifier](https://img.shields.io/badge/on--chain%20checks-26%2F26-065f46)](#check-it-yourself)
 [![rust-tests](https://img.shields.io/badge/contract%20tests-38%2F38-065f46)](#how-to-run)
 
-**Your platform holds customers' money. Why should they have to trust you with it? MuxSweep gives each customer a balance that only they can withdraw, without a separate contract for each one.**
+**Your platform holds customers' money. Why should they have to trust you with it? Alcove gives each customer a balance that only they can withdraw, without a separate contract for each one.**
 
 **The problem.** Marketplaces, savings apps and payout services often keep every customer's balance in a wallet the company controls. Whoever controls that wallet can spend, lose or freeze the money. A separate smart contract for each customer would fix that, but each one has to be deployed and maintained.
 
-**The answer.** MuxSweep is one shared vault contract. Each customer has a numbered account in it, with their own `W...` address, and the contract accepts a withdrawal only with that customer's signature. Neither the platform nor our team can sign for them. The balance earns interest from a lending pool while it waits.
+**The answer.** Alcove is one shared vault contract. Each customer has a numbered account in it, with their own `W...` address, and the contract accepts a withdrawal only with that customer's signature. Neither the platform nor our team can sign for them. The balance earns interest from a lending pool while it waits.
 
-MuxSweep is a **Stellar Testnet prototype**. It holds Testnet XLM, has not had an outside security audit, and must not be used with real money. The [What is real and what is simulated](#what-is-real-and-what-is-simulated) section says exactly which parts work today.
+Alcove is a **Stellar Testnet prototype**. It holds Testnet XLM, has not had an outside security audit, and must not be used with real money. The [What is real and what is simulated](#what-is-real-and-what-is-simulated) section says exactly which parts work today.
 
-**[Live demo](https://muxsweep.netlify.app)** · **[Check it yourself](#check-it-yourself)** · **[How to run](#how-to-run)** · **[For the judges](#for-the-judges)** · **[Testnet proofs](#live-on-stellar-testnet)** · **[What you have to trust](#what-you-have-to-trust)** · **[Path to Mainnet](#path-to-mainnet)** · **[AGENTS.md](./AGENTS.md)**
+**[Live demo](https://usealcove.netlify.app)** · **[Check it yourself](#check-it-yourself)** · **[How to run](#how-to-run)** · **[For the judges](#for-the-judges)** · **[Testnet proofs](#live-on-stellar-testnet)** · **[What you have to trust](#what-you-have-to-trust)** · **[Path to Mainnet](#path-to-mainnet)** · **[AGENTS.md](./AGENTS.md)**
 
 ---
 
@@ -26,7 +26,7 @@ MuxSweep is a **Stellar Testnet prototype**. It holds Testnet XLM, has not had a
 
 We think these platforms have this problem, but we have not interviewed any or run a pilot yet.
 
-**Why not `M...` addresses?** Stellar already has numbered `M...` addresses for ordinary accounts, and they are a good way to see who paid. They do not change who controls the money: the account's owner still holds all of it. MuxSweep needs a contract to hold the money, and contracts had no numbered addresses until CAP-0084, which arrived with Protocol 30.
+**Why not `M...` addresses?** Stellar already has numbered `M...` addresses for ordinary accounts, and they are a good way to see who paid. They do not change who controls the money: the account's owner still holds all of it. Alcove needs a contract to hold the money, and contracts had no numbered addresses until CAP-0084, which arrived with Protocol 30.
 
 ---
 
@@ -53,7 +53,7 @@ node scripts/verify-testnet.mjs
 
 It reads public Testnet servers and checks 26 things, including that each contract on-chain runs the WASM listed in [`config/deployments.json`](config/deployments.json), that the `W...` address decodes to the vault, and that every recorded transaction succeeded.
 
-**2. Use the live vault in a browser** at [muxsweep.netlify.app](https://muxsweep.netlify.app), or [locally](#how-to-run):
+**2. Use the live vault in a browser** at [usealcove.netlify.app](https://usealcove.netlify.app), or [locally](#how-to-run):
 
 - **Accounts:** create an address, connect a wallet, claim the address, deposit Testnet XLM, then withdraw it. "Create a free browser wallet" makes a Testnet wallet funded by Friendbot, so no extension is needed.
 - **Yield:** see the pool's current rate and press **Harvest yield** to send a real harvest.
@@ -113,7 +113,7 @@ The two scheduled functions need `GUARDIAN_SECRET_KEY` on the host. Without it t
 | Judged on | Where to look |
 |---|---|
 | **Working product (30)** | Three contracts on Testnet and a full recorded loop: deposit, claim, payment from another wallet, credit, interest, price attack, withdrawal during the attack ([proofs](#live-on-stellar-testnet)). Anyone can claim, deposit and withdraw from the browser. |
-| **Innovation (25)** | Balances that belong to each customer and still earn interest from Blend, in one vault behind CAP-0084 addresses. Using `W...` addresses for deposits is not unique to MuxSweep. |
+| **Innovation (25)** | Balances that belong to each customer and still earn interest from Blend, in one vault behind CAP-0084 addresses. Using `W...` addresses for deposits is not unique to Alcove. |
 | **Market fit (25)** | [Who it is for](#who-it-is-for), including what we have not tested with users. |
 | **Code quality (20)** | 38 contract tests, an API check script, an on-chain verifier, and written lists of [what is simulated](#what-is-real-and-what-is-simulated) and [what you have to trust](#what-you-have-to-trust). |
 
@@ -121,7 +121,7 @@ The two scheduled functions need `GUARDIAN_SECRET_KEY` on the host. Without it t
 
 ## Live on Stellar Testnet
 
-Deployed on **December 23, 2026** with `soroban-sdk 30.1.0`. Earlier deployments were replaced, because changing the contracts means deploying them again.
+Deployed on **December 23, 2026** with `soroban-sdk 30.1.0`. Earlier deployments were replaced, because changing the contracts means deploying them again. The project was called MuxSweep until December 23, 2026, so the events of these contracts still carry the label `muxsweep`.
 
 | Contract | Testnet ID | WASM |
 |---|---|---|
@@ -261,7 +261,7 @@ flowchart LR
 ## Repository
 
 ```text
-muxsweep/
+alcove/
 ├── contracts/
 │   ├── omnibus_vault/     # Accounts, claims, shares, deposits, withdrawals, sweeps
 │   ├── oracle_guard/      # Two-price safety check

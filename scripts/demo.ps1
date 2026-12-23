@@ -1,7 +1,7 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-  MuxSweep 1-command Judge Demo Launcher (Windows PowerShell)
+  Alcove 1-command Judge Demo Launcher (Windows PowerShell)
 .DESCRIPTION
   Ensures dependencies and environment files are ready, starts apps/api (port 4001)
   and apps/web (port 5173), prints live local + Stellar Testnet verification URLs,
@@ -27,7 +27,7 @@ function Write-Header($msg) {
   Write-Host "================================================================" -ForegroundColor Cyan
 }
 
-Write-Header "MuxSweep -- Stellar Testnet Institutional Treasury Demo"
+Write-Header "Alcove -- Stellar Testnet Demo"
 
 # 1. Verify Node.js & npm
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
@@ -48,12 +48,12 @@ if (-not (Test-Path $apiEnv) -and (Test-Path $apiEnvExample)) {
 # 3. Install dependencies if missing
 if (-not $SkipInstall) {
   if ((Test-Path (Join-Path $ApiDir 'package.json')) -and -not (Test-Path (Join-Path $ApiDir 'node_modules'))) {
-    Write-Host "[setup] Installing @muxsweep/api dependencies..." -ForegroundColor Yellow
+    Write-Host "[setup] Installing @alcove/api dependencies..." -ForegroundColor Yellow
     Push-Location $ApiDir
     try { npm install --no-audit --no-fund } finally { Pop-Location }
   }
   if ((Test-Path (Join-Path $WebDir 'package.json')) -and -not (Test-Path (Join-Path $WebDir 'node_modules'))) {
-    Write-Host "[setup] Installing @muxsweep/web dependencies..." -ForegroundColor Yellow
+    Write-Host "[setup] Installing @alcove/web dependencies..." -ForegroundColor Yellow
     Push-Location $WebDir
     try { npm install --no-audit --no-fund } finally { Pop-Location }
   }
@@ -95,16 +95,16 @@ $npmCmd = (Get-Command npm.cmd -ErrorAction SilentlyContinue | Select-Object -Ex
 if (-not $npmCmd) { $npmCmd = 'npm' }
 
 Write-Host ""
-Write-Host "[start] Launching @muxsweep/api on http://localhost:4001 ..." -ForegroundColor Cyan
+Write-Host "[start] Launching @alcove/api on http://localhost:4001 ..." -ForegroundColor Cyan
 $apiProc = Start-Process -FilePath $npmCmd -ArgumentList @('run', 'dev') -WorkingDirectory $ApiDir -PassThru -NoNewWindow
 
-Write-Host "[start] Launching @muxsweep/web on http://localhost:5173 ..." -ForegroundColor Cyan
+Write-Host "[start] Launching @alcove/web on http://localhost:5173 ..." -ForegroundColor Cyan
 $webProc = Start-Process -FilePath $npmCmd -ArgumentList @('run', 'dev') -WorkingDirectory $WebDir -PassThru -NoNewWindow
 
 # 6. Wait briefly for readiness
 Start-Sleep -Seconds 3
 
-Write-Header "MuxSweep Demo Services Running"
+Write-Header "Alcove Demo Services Running"
 Write-Host "  Web Dashboard : http://localhost:5173" -ForegroundColor Green
 Write-Host "  Backend API   : http://localhost:4001" -ForegroundColor Green
 Write-Host "  API Health    : http://localhost:4001/api/health" -ForegroundColor Green
@@ -123,7 +123,7 @@ try {
   }
 } finally {
   Write-Host ""
-  Write-Host "[stop] Shutting down MuxSweep demo services..." -ForegroundColor Yellow
+  Write-Host "[stop] Shutting down Alcove demo services..." -ForegroundColor Yellow
   foreach ($proc in @($apiProc, $webProc)) {
     if ($proc -and -not $proc.HasExited) {
       try {

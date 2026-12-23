@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * MuxSweep — Zero-Key Live Stellar Testnet Verification Script
+ * Alcove — Zero-Key Live Stellar Testnet Verification Script
  * Re-reads every deployed contract and confirmed transaction hash directly from
  * public Stellar Testnet RPC & Horizon endpoints. Requires NO private keys and
  * NO extra npm dependencies (Node 18+ built-in fetch).
@@ -114,7 +114,7 @@ async function verifyOnChainWasm(name, info) {
 
 async function main() {
   console.log('====================================================================');
-  console.log('  MuxSweep — Live Stellar Testnet On-Chain Verifier (Zero Keys)');
+  console.log('  Alcove — Live Stellar Testnet On-Chain Verifier (Zero Keys)');
   console.log('====================================================================');
   console.log(`  RPC     : ${RPC_URL}`);
   console.log(`  Horizon : ${HORIZON_URL}\n`);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * MuxSweep — Live Stellar Testnet Deployment & On-Chain Verification Script
+ * Alcove — Live Stellar Testnet Deployment & On-Chain Verification Script
  *
  * Self-contained Node.js ES module (Node >= 22.12, zero external npm dependencies)
  * that wraps `bin/stellar.exe` (or `stellar` on PATH) + Stellar Testnet Friendbot
@@ -595,7 +595,7 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
 
   console.log('================================================================');
-  console.log('  MuxSweep — Stellar Testnet Live Deployment & Verification');
+  console.log('  Alcove — Stellar Testnet Live Deployment & Verification');
   console.log('================================================================');
   console.log(`  RPC URL    : ${RPC_URL}`);
   console.log(`  Horizon    : ${HORIZON_URL}`);

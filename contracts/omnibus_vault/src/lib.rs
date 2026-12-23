@@ -1,6 +1,6 @@
 #![no_std]
 
-//! # MuxSweep `omnibus_vault` (Protocol 30 / CAP-0084)
+//! # Alcove `omnibus_vault` (Protocol 30 / CAP-0084)
 //!
 //! Institutional Soroban omnibus treasury vault providing:
 //! - **CAP-0084 `MuxedAddress` (`W...`) Native Sub-Account Accounting**:

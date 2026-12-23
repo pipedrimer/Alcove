@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# MuxSweep 1-command Judge Demo Launcher (macOS / Linux / Git Bash)
+# Alcove 1-command Judge Demo Launcher (macOS / Linux / Git Bash)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 API_DIR="$REPO_ROOT/apps/api"
@@ -17,7 +17,7 @@ done
 
 echo ""
 echo "================================================================"
-echo "  MuxSweep — Stellar Testnet Institutional Treasury Demo"
+echo "  Alcove — Stellar Testnet Demo"
 echo "================================================================"
 
 if ! command -v node >/dev/null 2>&1; then
@@ -35,11 +35,11 @@ fi
 # Install dependencies if missing
 if [[ "$SKIP_INSTALL" -eq 0 ]]; then
   if [[ -f "$API_DIR/package.json" && ! -d "$API_DIR/node_modules" ]]; then
-    echo "[setup] Installing @muxsweep/api dependencies..."
+    echo "[setup] Installing @alcove/api dependencies..."
     (cd "$API_DIR" && npm install --no-audit --no-fund)
   fi
   if [[ -f "$WEB_DIR/package.json" && ! -d "$WEB_DIR/node_modules" ]]; then
-    echo "[setup] Installing @muxsweep/web dependencies..."
+    echo "[setup] Installing @alcove/web dependencies..."
     (cd "$WEB_DIR" && npm install --no-audit --no-fund)
   fi
 fi
@@ -72,7 +72,7 @@ WEB_PID=""
 
 cleanup() {
   echo ""
-  echo "[stop] Shutting down MuxSweep demo services..."
+  echo "[stop] Shutting down Alcove demo services..."
   if [[ -n "$API_PID" ]] && kill -0 "$API_PID" 2>/dev/null; then
     kill "$API_PID" 2>/dev/null || true
   fi
@@ -85,11 +85,11 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo ""
-echo "[start] Launching @muxsweep/api on http://localhost:4001 ..."
+echo "[start] Launching @alcove/api on http://localhost:4001 ..."
 (cd "$API_DIR" && npm run dev) &
 API_PID=$!
 
-echo "[start] Launching @muxsweep/web on http://localhost:5173 ..."
+echo "[start] Launching @alcove/web on http://localhost:5173 ..."
 (cd "$WEB_DIR" && npm run dev) &
 WEB_PID=$!
 
@@ -97,7 +97,7 @@ sleep 3
 
 echo ""
 echo "================================================================"
-echo "  MuxSweep Demo Services Running"
+echo "  Alcove Demo Services Running"
 echo "================================================================"
 echo "  Web Dashboard : http://localhost:5173"
 echo "  Backend API   : http://localhost:4001"
