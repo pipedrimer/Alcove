@@ -231,7 +231,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     !isLiveSigner;
 
   return (
-    <div className="min-h-[100dvh] flex flex-col bg-[#F7F6F3] text-[#111111]">
+    <div className="min-h-[100dvh] flex flex-col bg-[#F7F6F3] text-[#111111] overflow-x-clip">
       {/* Accessible Skip Link — strictly sr-only until keyboard focused */}
       <a
         href="#main-content"
@@ -242,7 +242,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
       {/* Sticky 64px Pure White Editorial Header */}
       <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-[#E6E5DF]">
-        <div className="h-16 max-w-[1160px] mx-auto px-6 flex items-center justify-between gap-6">
+        <div className="h-16 max-w-[1160px] mx-auto px-4 sm:px-6 flex items-center justify-between gap-2 sm:gap-6">
           {/* Left: Brand Mark & Wordmark */}
           <div className="flex items-center gap-3 shrink-0">
             <button
@@ -299,13 +299,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </nav>
 
           {/* Right: Environment Toggle + Wallet Pill + Mobile Menu */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             <HoverHint
               position="bottom"
               align="right"
               title="Testnet vs. Sandbox"
               hint="Live Testnet reads and signs against real Stellar Soroban Protocol 30 RPC. Sandbox runs the pre-mainnet multi-dollar simulator."
-              className="hidden sm:inline-flex"
+              className="hidden md:inline-flex"
             >
               <NetworkModeToggle
                 networkMode={networkMode}
@@ -328,7 +328,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   type="button"
                   onClick={() => setWalletModalOpen(true)}
                   aria-label="Manage connected Stellar wallet"
-                  className="pressable inline-flex items-center gap-2 h-8 rounded-lg border border-[#DCDCD6] bg-white px-3 text-xs font-medium text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
+                  className="pressable inline-flex items-center gap-1.5 sm:gap-2 h-8 rounded-lg border border-[#DCDCD6] bg-white px-2.5 sm:px-3 text-xs font-medium text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
                 >
                   <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" aria-hidden="true" />
                   <span className="font-mono text-[11.5px] tabular-nums">
@@ -347,10 +347,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   type="button"
                   onClick={() => setWalletModalOpen(true)}
                   aria-label="Connect live Testnet signer"
-                  className="pressable inline-flex items-center gap-2 h-8 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 text-xs font-medium text-[#92400E] hover:border-[#FCD34D] hover:bg-[#FEF3C7]/70 cursor-pointer"
+                  className="pressable inline-flex items-center gap-1.5 sm:gap-2 h-8 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-2.5 sm:px-3 text-xs font-medium text-[#92400E] hover:border-[#FCD34D] hover:bg-[#FEF3C7]/70 cursor-pointer"
                 >
                   <span className="h-1.5 w-1.5 rounded-full bg-[#D97706]" aria-hidden="true" />
-                  <span>Connect Signer</span>
+                  <span className="sm:hidden">Signer</span>
+                  <span className="hidden sm:inline">Connect Signer</span>
                 </button>
               </HoverHint>
             ) : (
@@ -363,9 +364,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <Button
                   variant="primary"
                   size="sm"
+                  className="!px-2.5 sm:!px-3"
                   onClick={() => setWalletModalOpen(true)}
                 >
-                  Connect Wallet
+                  <span className="sm:hidden">Signer</span>
+                  <span className="hidden sm:inline">Connect Wallet</span>
                 </Button>
               </HoverHint>
             )}
@@ -382,11 +385,53 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </div>
         </div>
 
+        {/* Mobile Compact Control Strip (Network Toggle + Scrollable 6-Tab Pill Bar) */}
+        <div className="md:hidden border-t border-[#EFECE6] bg-[#FAF9F6]">
+          <div className="px-4 py-2 flex items-center justify-between gap-2">
+            <div className="shrink-0">
+              <NetworkModeToggle
+                networkMode={networkMode}
+                onChange={setNetworkMode}
+              />
+            </div>
+            <nav
+              aria-label="Quick mobile treasury navigation"
+              className="min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              {NAV_ITEMS.map((item) => {
+                const isActive = activeView === item.id;
+                const showTrippedDot = item.id === 'oracle' && oracle.circuitBreakerTripped;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelectView(item.id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`pressable shrink-0 inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[#111111] text-white font-semibold'
+                        : 'text-[#5C5C58] font-medium hover:bg-[#EFECE6] hover:text-[#111111]'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {showTrippedDot && (
+                      <span
+                        className="h-1.5 w-1.5 rounded-full bg-[#DC2626]"
+                        aria-label="Safety shield active"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+        </div>
+
         {/* Mobile Navigation Menu */}
         {mobileNavOpen && (
           <nav
             aria-label="Mobile treasury navigation"
-            className="md:hidden border-t border-[#E6E5DF] bg-white px-6 py-3 space-y-3"
+            className="md:hidden border-t border-[#E6E5DF] bg-white px-4 sm:px-6 py-3 space-y-3"
           >
             <div className="flex items-center justify-between gap-3">
               <span className="text-[11px] font-medium uppercase tracking-wider text-[#8A8A84]">
@@ -435,7 +480,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           aria-live="assertive"
           className="bg-[#FEF2F2] border-b border-[#FECACA] text-[#991B1B]"
         >
-          <div className="max-w-[1160px] mx-auto px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-[13px]">
+          <div className="max-w-[1160px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-[13px]">
             <p className="m-0 leading-snug">
               Safety Shield active — automatic yield sweeps are paused while oracle prices diverge.
               Your withdrawals remain 100% open.
@@ -456,14 +501,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <main
         id="main-content"
         tabIndex={-1}
-        className="max-w-[1160px] w-full flex-1 mx-auto px-6 py-10 sm:py-12 focus:outline-none"
+        className="max-w-[1160px] w-full flex-1 mx-auto px-4 sm:px-6 py-6 sm:py-10 focus:outline-none"
       >
         {children}
       </main>
 
       {/* Minimal 1-Line Clean Editorial Footer */}
       <footer className="border-t border-[#E6E5DF] bg-[#F7F6F3]">
-        <div className="max-w-[1160px] mx-auto px-6 py-6 flex flex-wrap items-center justify-between gap-2 text-xs text-[#8A8A84]">
+        <div className="max-w-[1160px] mx-auto px-4 sm:px-6 py-6 flex flex-wrap items-center justify-between gap-2 text-xs text-[#8A8A84]">
           <p className="m-0">
             MuxSweep · Built on Stellar Protocol 30 (CAP-0084) · Live Testnet Vault{' '}
             <span className="font-mono text-[#5C5C58]">{vaultShortId}</span>

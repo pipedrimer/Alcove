@@ -8,7 +8,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, Plus, ArrowLeftRight, RefreshCw, ExternalLink } from 'lucide-react';
+import { ArrowDown, ArrowRight, Plus, ArrowLeftRight, RefreshCw, ExternalLink } from 'lucide-react';
 import { useTreasury } from '../store/treasuryStore';
 import { formatCompactUsd, formatRelativeTime, formatUsd } from '../lib/format';
 import { HoverHint, WAddressTerm } from '../components/ui/Primitives';
@@ -423,7 +423,7 @@ export function OverviewView() {
           </div>
 
           <div className="mt-2 flex flex-wrap items-center gap-3.5">
-            <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight tabular-nums text-[#111111]">
+            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-semibold tracking-tight tabular-nums text-[#111111] break-words">
               {networkMode === 'testnet'
                 ? liveVaultMetrics
                   ? `${liveVaultMetrics.totalManagedXlm.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 7 })} XLM`
@@ -513,7 +513,7 @@ export function OverviewView() {
       {/* Section 1b — Plain-English Concept & Problem/Solution Brief */}
       <section
         aria-labelledby="why-muxsweep"
-        className="rounded-xl border border-[#E6E5DF] bg-white p-6"
+        className="rounded-xl border border-[#E6E5DF] bg-white p-4 sm:p-6"
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#F0EFEA] pb-4">
           <h2
@@ -582,7 +582,7 @@ export function OverviewView() {
         aria-label="Treasury summary metrics"
         className="grid grid-cols-1 divide-y divide-[#E6E5DF] rounded-xl border border-[#E6E5DF] bg-white md:grid-cols-3 md:divide-x md:divide-y-0"
       >
-        <div className="p-6">
+        <div className="p-4 sm:p-6">
           <p className="text-xs font-medium text-[#5C5C58]">
             {networkMode === 'testnet' ? 'Deployed in Yield (On-Chain)' : 'Earning Yield'}
           </p>
@@ -602,7 +602,7 @@ export function OverviewView() {
           </p>
         </div>
 
-        <div className="p-6">
+        <div className="p-4 sm:p-6">
           <p className="text-xs font-medium text-[#5C5C58]">Virtual Deposit Accounts</p>
           <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums text-[#111111]">
             {networkMode === 'testnet'
@@ -616,7 +616,7 @@ export function OverviewView() {
           </p>
         </div>
 
-        <div className="p-6">
+        <div className="p-4 sm:p-6">
           <p className="text-xs font-medium text-[#5C5C58]">Safety Shield</p>
           <p
             className={`mt-2 text-2xl font-semibold tracking-tight ${
@@ -650,7 +650,7 @@ export function OverviewView() {
               <button
                 type="button"
                 onClick={() => setActiveView(item.view)}
-                className="pressable group flex flex-col justify-between rounded-xl border border-[#E6E5DF] bg-white p-5 text-left transition-colors hover:border-[#C8C7BF] cursor-pointer"
+                className="pressable group flex flex-col justify-between rounded-xl border border-[#E6E5DF] bg-white p-4 sm:p-5 text-left transition-colors hover:border-[#C8C7BF] cursor-pointer"
               >
                 <div>
                   <h3 className="text-[15px] font-semibold text-[#111111]">
@@ -686,7 +686,7 @@ export function OverviewView() {
       {/* Section 3b — Interactive Money Flow Map (Light Editorial SVG) */}
       <section
         aria-labelledby="how-money-moves"
-        className="rounded-xl border border-[#E6E5DF] bg-white p-6"
+        className="rounded-xl border border-[#E6E5DF] bg-white p-4 sm:p-6"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -708,7 +708,179 @@ export function OverviewView() {
           )}
         </div>
 
-        <div className="mt-4 w-full overflow-x-auto">
+        {/* Mobile Vertical Interactive Flow */}
+        <div
+          className="mt-4 space-y-2.5 md:hidden"
+          role="group"
+          aria-label="MuxSweep interactive money flow diagram"
+        >
+          {/* Row 1: Inbound Rails */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              aria-pressed={selectedFlowNode === 'cctp'}
+              onClick={() => setSelectedFlowNode('cctp')}
+              className={`min-w-0 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                selectedFlowNode === 'cctp'
+                  ? 'border-[#111111] bg-[#FAFAF8] ring-1 ring-[#111111]/10'
+                  : 'border-[#DCDCD6] bg-white hover:bg-[#FAFAF8]'
+              }`}
+            >
+              <div className="text-xs font-semibold leading-snug text-[#111111]">
+                Base / Eth / Arb (CCTP)
+              </div>
+              <div className="mt-1 text-[11px] leading-snug text-[#5C5C58]">
+                Domain 6 / 0 / 3 → 27
+              </div>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={selectedFlowNode === 'stellar'}
+              onClick={() => setSelectedFlowNode('stellar')}
+              className={`min-w-0 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                selectedFlowNode === 'stellar'
+                  ? 'border-[#111111] bg-[#FAFAF8] ring-1 ring-[#111111]/10'
+                  : 'border-[#DCDCD6] bg-white hover:bg-[#FAFAF8]'
+              }`}
+            >
+              <div className="text-xs font-semibold leading-snug text-[#111111]">
+                Native Stellar W...
+              </div>
+              <div className="mt-1 text-[11px] leading-snug text-[#5C5C58]">
+                {accounts.length} CAP-0084 · $0 gas
+              </div>
+            </button>
+          </div>
+
+          {/* Connector Arrow */}
+          <div aria-hidden="true" className="flex justify-center text-[#8A8A84]">
+            <ArrowDown className="h-4 w-4" />
+          </div>
+
+          {/* Row 2: Center Omnibus Vault */}
+          <button
+            type="button"
+            aria-pressed={selectedFlowNode === 'vault'}
+            onClick={() => setSelectedFlowNode('vault')}
+            className={`w-full rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
+              selectedFlowNode === 'vault'
+                ? 'border-[#111111] bg-[#FAFAF8] ring-1 ring-[#111111]/10'
+                : 'border-[#DCDCD6] bg-white hover:bg-[#FAFAF8]'
+            }`}
+          >
+            <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#8A8A84]">
+              {isTestnet ? 'LIVE TESTNET VAULT' : 'SHARED TREASURY'}
+            </div>
+            <div className="mt-1 flex flex-wrap items-baseline justify-between gap-2">
+              <span className="text-sm font-semibold text-[#111111]">Omnibus Vault C...</span>
+              <span className="font-mono text-xs font-semibold tabular-nums text-[#111111]">
+                {isTestnet ? `${liveManagedXlm.toFixed(2)} XLM` : formatCompactUsd(totalTvlUsdc)}
+              </span>
+            </div>
+            <div className="mt-1 font-mono text-[11px] tabular-nums text-[#5C5C58]">
+              idx {(isTestnet ? liveSharePrice : shareIndex).toFixed(4)}
+            </div>
+          </button>
+
+          {/* Connector Arrow */}
+          <div
+            aria-hidden="true"
+            className={`flex items-center justify-center gap-2 ${
+              flowBreakerTripped ? 'text-[#DC2626]' : 'text-[#8A8A84]'
+            }`}
+          >
+            <ArrowDown className="h-4 w-4" />
+            {flowBreakerTripped && (
+              <span className="rounded-full border border-[#FECACA] bg-[#FEF2F2] px-2 py-0.5 text-[10px] font-semibold text-[#B91C1C]">
+                Paused
+              </span>
+            )}
+          </div>
+
+          {/* Row 3: Yield + Oracle */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              aria-pressed={selectedFlowNode === 'blend'}
+              onClick={() => setSelectedFlowNode('blend')}
+              className={`min-w-0 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                selectedFlowNode === 'blend'
+                  ? 'border-[#111111] bg-[#FAFAF8] ring-1 ring-[#111111]/10'
+                  : 'border-[#DCDCD6] bg-white hover:bg-[#FAFAF8]'
+              }`}
+            >
+              <div className="text-xs font-semibold leading-snug text-[#111111]">
+                Blend v2.1 + RWAs
+              </div>
+              <div
+                className={`mt-1 font-mono text-[11px] font-semibold tabular-nums ${
+                  flowBreakerTripped ? 'text-[#8A8A84]' : 'text-[#065F46]'
+                }`}
+              >
+                {isTestnet
+                  ? `7.20% APY${flowBreakerTripped ? ' (paused)' : ''}`
+                  : `${blendedApyPct.toFixed(2)}% APY${flowBreakerTripped ? ' (paused)' : ''}`}
+              </div>
+              {isTestnet && (
+                <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-[#5C5C58]">
+                  {liveDeployedXlm.toFixed(2)} XLM deployed
+                </div>
+              )}
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={selectedFlowNode === 'oracle'}
+              onClick={() => setSelectedFlowNode('oracle')}
+              className={`min-w-0 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                flowBreakerTripped
+                  ? selectedFlowNode === 'oracle'
+                    ? 'border-[#DC2626] bg-[#FEF2F2] ring-1 ring-[#DC2626]/20'
+                    : 'border-[#FECACA] bg-[#FEF2F2]'
+                  : selectedFlowNode === 'oracle'
+                    ? 'border-[#111111] bg-[#FAFAF8] ring-1 ring-[#111111]/10'
+                    : 'border-[#DCDCD6] bg-white hover:bg-[#FAFAF8]'
+              }`}
+            >
+              <div className="text-xs font-semibold leading-snug text-[#111111]">
+                SEP-40 Oracle Guard
+              </div>
+              <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-[11px] font-medium tabular-nums">
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    isTestnet
+                      ? liveOracleSafe
+                        ? 'bg-[#059669]'
+                        : 'bg-[#DC2626]'
+                      : oracle.circuitBreakerTripped
+                        ? 'bg-[#DC2626]'
+                        : 'bg-[#059669]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span
+                  className={
+                    isTestnet
+                      ? liveOracleSafe
+                        ? 'text-[#065F46]'
+                        : 'text-[#B91C1C]'
+                      : oracle.circuitBreakerTripped
+                        ? 'text-[#B91C1C]'
+                        : 'text-[#065F46]'
+                  }
+                >
+                  {isTestnet
+                    ? `${liveDivergenceBps} bps · ${liveOracleSafe ? 'Healthy' : 'Tripped'}`
+                    : `${oracle.currentDeviationBps} bps · ${oracle.circuitBreakerTripped ? 'Tripped' : 'Healthy'}`}
+                </span>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        {/* Desktop Horizontal SVG Flow */}
+        <div className="mt-4 hidden w-full overflow-x-auto md:block">
           <svg
             viewBox="0 0 840 230"
             className="h-auto w-full min-w-[620px] select-none"
@@ -1062,7 +1234,7 @@ export function OverviewView() {
       {/* Section 4 — Clean 2-Column Split: Chart + Recent Activity */}
       <section className="grid grid-cols-1 gap-8 lg:grid-cols-12">
         {/* Left: Balance & Yield Over Time */}
-        <div className="flex flex-col justify-between rounded-xl border border-[#E6E5DF] bg-white p-6 lg:col-span-7">
+        <div className="min-w-0 flex flex-col justify-between rounded-xl border border-[#E6E5DF] bg-white p-4 sm:p-6 lg:col-span-7">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <h2 className="text-[15px] font-semibold text-[#111111]">
@@ -1235,7 +1407,7 @@ export function OverviewView() {
         </div>
 
         {/* Right: Recent Activity */}
-        <div className="flex flex-col justify-between rounded-xl border border-[#E6E5DF] bg-white p-6 lg:col-span-5">
+        <div className="min-w-0 flex flex-col justify-between rounded-xl border border-[#E6E5DF] bg-white p-4 sm:p-6 lg:col-span-5">
           <div>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>

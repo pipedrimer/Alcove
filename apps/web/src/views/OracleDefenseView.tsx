@@ -288,14 +288,14 @@ export function OracleDefenseView() {
 
       {/* Hero Interactive Test Strip */}
       <section
-        className={`rounded-xl border p-6 sm:p-7 transition-colors duration-200 ${
+        className={`rounded-xl border p-4 sm:p-6 transition-colors duration-200 ${
           effectiveTripped
             ? 'border-[#FECACA] border-l-4 border-l-[#DC2626] bg-[#FEF2F2]'
             : 'border-[#E6E5DF] border-l-4 border-l-[#065F46] bg-white'
         }`}
       >
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-start gap-4 max-w-2xl">
+          <div className="flex items-start gap-3.5 sm:gap-4 max-w-2xl min-w-0">
             <div
               className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
                 effectiveTripped ? 'bg-[#FEE2E2] text-[#B91C1C]' : 'bg-[#ECFDF5] text-[#065F46]'
@@ -308,7 +308,7 @@ export function OracleDefenseView() {
               )}
             </div>
 
-            <div>
+            <div className="min-w-0 flex-1">
               {isLiveTestnetInspection && (
                 <div className="mb-2 flex flex-wrap items-center gap-2">
                   <a
@@ -374,7 +374,7 @@ export function OracleDefenseView() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 w-full lg:w-auto shrink-0">
             {!isTripped ? (
               <>
                 <HoverHint
@@ -390,23 +390,26 @@ export function OracleDefenseView() {
                   }
                   position="bottom"
                   align="right"
+                  className="w-full sm:w-auto"
                 >
                   <button
                     type="button"
                     onClick={simulateYieldBloxAttack}
-                    className="pressable inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#DC2626] px-4 text-sm font-medium text-white hover:bg-[#B91C1C] cursor-pointer"
+                    className="pressable inline-flex min-h-10 w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-[#DC2626] px-4 py-2 text-center text-sm font-medium text-white hover:bg-[#B91C1C] cursor-pointer"
                   >
-                    <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-                    {isTestnetMode
-                      ? 'Simulate YieldBlox Attack (Interactive Lab)'
-                      : 'Simulate Oracle Attack'}
+                    <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      {isTestnetMode
+                        ? 'Simulate YieldBlox Attack (Interactive Lab)'
+                        : 'Simulate Oracle Attack'}
+                    </span>
                   </button>
                 </HoverHint>
                 {isTestnetMode && (
                   <button
                     type="button"
                     onClick={() => setActiveView('inspector')}
-                    className="pressable inline-flex h-10 items-center justify-center gap-1 rounded-lg border border-[#E6E5DF] bg-[#F7F6F3] px-3.5 text-xs font-medium text-[#5C5C58] hover:border-[#DCDCD6] hover:bg-[#EFECE6] hover:text-[#111111] transition-colors cursor-pointer"
+                    className="pressable inline-flex min-h-10 w-full sm:w-auto items-center justify-center gap-1 rounded-lg border border-[#E6E5DF] bg-[#F7F6F3] px-3.5 py-2 text-center text-xs font-medium text-[#5C5C58] hover:border-[#DCDCD6] hover:bg-[#EFECE6] hover:text-[#111111] transition-colors cursor-pointer"
                   >
                     View Real On-Chain Trip &amp; Exit Proofs ↗
                   </button>
@@ -419,13 +422,14 @@ export function OracleDefenseView() {
                   hint="Attempts an outbound yield sweep while the breaker is tripped so you can confirm OracleGuard rejects it."
                   position="bottom"
                   align="right"
+                  className="w-full sm:w-auto"
                 >
                   <button
                     type="button"
                     onClick={() => triggerOmnibusSweep()}
-                    className="pressable inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[#DCDCD6] bg-white px-4 text-sm font-medium text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
+                    className="pressable inline-flex h-10 w-full sm:w-auto items-center justify-center gap-2 rounded-lg border border-[#DCDCD6] bg-white px-4 text-sm font-medium text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
                   >
-                    <Ban className="h-4 w-4 text-[#92400E]" aria-hidden="true" />
+                    <Ban className="h-4 w-4 shrink-0 text-[#92400E]" aria-hidden="true" />
                     Try a Sweep
                   </button>
                 </HoverHint>
@@ -434,14 +438,15 @@ export function OracleDefenseView() {
                   hint="Withdraws $1,000 from a funded sub-account during an active anomaly to prove customer redemptions are never frozen."
                   position="bottom"
                   align="right"
+                  className="w-full sm:w-auto"
                 >
                   <button
                     type="button"
                     onClick={handleTestWithdrawal}
                     disabled={!primaryFundedAccount}
-                    className="pressable inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[#DCDCD6] bg-white px-4 text-sm font-medium text-[#111111] hover:bg-[#F5F4F0] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                    className="pressable inline-flex h-10 w-full sm:w-auto items-center justify-center gap-2 rounded-lg border border-[#DCDCD6] bg-white px-4 text-sm font-medium text-[#111111] hover:bg-[#F5F4F0] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                   >
-                    <Unlock className="h-4 w-4 text-[#065F46]" aria-hidden="true" />
+                    <Unlock className="h-4 w-4 shrink-0 text-[#065F46]" aria-hidden="true" />
                     Test Withdrawal ($1K)
                   </button>
                 </HoverHint>
@@ -450,13 +455,14 @@ export function OracleDefenseView() {
                   hint="Brings Reflector back into consensus with secondary feeds and re-enables automated yield sweeps."
                   position="bottom"
                   align="right"
+                  className="w-full sm:w-auto"
                 >
                   <button
                     type="button"
                     onClick={resetOracleCircuitBreaker}
-                    className="pressable inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#111111] px-4 text-sm font-medium text-white hover:bg-[#262624] cursor-pointer"
+                    className="pressable inline-flex h-10 w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-[#111111] px-4 text-sm font-medium text-white hover:bg-[#262624] cursor-pointer"
                   >
-                    <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                    <RefreshCw className="h-4 w-4 shrink-0" aria-hidden="true" />
                     Restore Normal Feeds
                   </button>
                 </HoverHint>
@@ -469,7 +475,7 @@ export function OracleDefenseView() {
       {/* 2-Column Main Layout */}
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
         {/* Left (7 cols): Live Price Feed Comparison */}
-        <section className="rounded-xl border border-[#E6E5DF] bg-white p-6 sm:p-7 lg:col-span-7">
+        <section className="rounded-xl border border-[#E6E5DF] bg-white p-4 sm:p-6 lg:col-span-7">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="text-base font-semibold text-[#111111]">
@@ -557,8 +563,75 @@ export function OracleDefenseView() {
             </ResponsiveContainer>
           </div>
 
-          {/* Clean 3-row Oracle Feeds Table */}
-          <div className="mt-6 border-t border-[#F0EFEA] pt-5 overflow-x-auto">
+          {/* Mobile Stacked List (< md) */}
+          <div className="md:hidden divide-y divide-[#F0EFEA] mt-4 border-t border-[#F0EFEA]">
+            {displayedFeeds.map((feed: OracleFeed) => {
+              const feedTripped = feed.status === 'tripped';
+              const displayName = FEED_LABELS[feed.id] ?? feed.provider;
+
+              return (
+                <div key={feed.id} className="py-3.5 first:pt-4 last:pb-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="truncate text-sm font-medium text-[#111111]">
+                        {displayName}
+                      </span>
+                      <a
+                        href={`${protocolConfig.stellarExpertBase}/contract/${feed.contractAddress}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={`Inspect ${displayName} contract on Stellar Expert`}
+                        className="shrink-0 text-[#8A8A84] hover:text-[#111111] transition-colors"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      </a>
+                    </div>
+                    <span
+                      className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                        feedTripped
+                          ? 'bg-[#FEF2F2] text-[#B91C1C]'
+                          : 'bg-[#ECFDF5] text-[#065F46]'
+                      }`}
+                    >
+                      {feedTripped ? 'Anomalous' : 'Healthy'}
+                    </span>
+                  </div>
+
+                  <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-xs tabular-nums">
+                    <span
+                      className={
+                        feedTripped ? 'font-semibold text-[#B91C1C]' : 'font-semibold text-[#111111]'
+                      }
+                    >
+                      ${feed.priceUsd.toFixed(4)}
+                    </span>
+                    <span className="text-[#DCDCD6]" aria-hidden="true">
+                      ·
+                    </span>
+                    <span
+                      className={
+                        feedTripped ? 'font-semibold text-[#B91C1C]' : 'text-[#5C5C58]'
+                      }
+                    >
+                      {feed.priceUsd >= feed.referenceUsd ? '+' : '-'}
+                      {formatNumber(feed.deviationBps)} bps
+                    </span>
+                    <span className="text-[#DCDCD6]" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="text-[#5C5C58]">{feed.weightPct}% wt</span>
+                    <span className="text-[#DCDCD6]" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="text-[#8A8A84]">{feed.stalenessSec}s ago</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Clean 3-row Oracle Feeds Table (md+) */}
+          <div className="hidden md:block mt-6 border-t border-[#F0EFEA] pt-5 overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-[#F0EFEA] text-xs font-medium text-[#8A8A84]">
@@ -653,7 +726,7 @@ export function OracleDefenseView() {
         </section>
 
         {/* Right (5 cols): 4 Automatic Safety Rules */}
-        <section className="rounded-xl border border-[#E6E5DF] bg-white p-6 sm:p-7 lg:col-span-5">
+        <section className="rounded-xl border border-[#E6E5DF] bg-white p-4 sm:p-6 lg:col-span-5">
           <div>
             <h2 className="text-base font-semibold text-[#111111]">4 Automatic Safety Rules</h2>
             <p className="mt-0.5 text-xs text-[#8A8A84]">
@@ -807,7 +880,7 @@ export function OracleDefenseView() {
       </div>
 
       {/* Shield Activity Log Card */}
-      <section className="rounded-xl border border-[#E6E5DF] bg-white p-6 sm:p-7">
+      <section className="rounded-xl border border-[#E6E5DF] bg-white p-4 sm:p-6">
         <div className="flex flex-wrap items-baseline justify-between gap-2 pb-4 border-b border-[#F0EFEA]">
           <div className="flex items-center gap-2">
             <Activity className="h-4 w-4 text-[#5C5C58]" aria-hidden="true" />

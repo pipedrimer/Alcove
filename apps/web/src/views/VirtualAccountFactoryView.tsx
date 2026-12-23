@@ -284,7 +284,7 @@ export function VirtualAccountFactoryView() {
       {/* Clean Header */}
       <header>
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="font-editorial text-4xl leading-tight text-[#111111]">
+          <h1 className="font-editorial text-3xl sm:text-4xl leading-tight text-[#111111]">
             Virtual Accounts
           </h1>
           {isTestnet ? (
@@ -307,9 +307,9 @@ export function VirtualAccountFactoryView() {
       {/* Single-Row Create Accounts Bar */}
       <section
         aria-label="Create virtual accounts"
-        className="flex flex-wrap items-end gap-4 rounded-xl border border-[#E6E5DF] bg-white p-5"
+        className="flex flex-wrap items-end gap-4 rounded-xl border border-[#E6E5DF] bg-white p-4 sm:p-5"
       >
-        <div className="min-w-[220px] flex-1">
+        <div className="w-full min-w-0 flex-1 sm:min-w-[220px]">
           <label
             htmlFor="va-label-input"
             className="mb-1.5 block text-xs font-medium text-[#5C5C58]"
@@ -426,8 +426,8 @@ export function VirtualAccountFactoryView() {
 
       {/* Clean Accounts Table Card */}
       <section className="overflow-hidden rounded-xl border border-[#E6E5DF] bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E6E5DF] px-5 py-4">
-          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E6E5DF] px-4 py-3.5 sm:px-5 sm:py-4">
+          <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:items-center">
             <div className="relative w-full sm:w-72">
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8A8A84]"
@@ -447,7 +447,7 @@ export function VirtualAccountFactoryView() {
               aria-label="Filter by asset"
               value={assetFilter}
               onChange={(e) => setAssetFilter(e.target.value as AssetFilter)}
-              className="h-9 rounded-lg border border-[#DCDCD6] bg-white px-2.5 text-xs font-medium text-[#111111] focus:border-[#111111] focus:outline-none cursor-pointer"
+              className="h-9 w-full rounded-lg border border-[#DCDCD6] bg-white px-2.5 text-xs font-medium text-[#111111] focus:border-[#111111] focus:outline-none cursor-pointer sm:w-auto"
             >
               <option value="ALL">All assets</option>
               <option value="USDC">USDC</option>
@@ -460,7 +460,7 @@ export function VirtualAccountFactoryView() {
               aria-label="Sort accounts"
               value={sortField}
               onChange={(e) => handleSortSelect(e.target.value as SortField)}
-              className="h-9 rounded-lg border border-[#DCDCD6] bg-white px-2.5 text-xs font-medium text-[#111111] focus:border-[#111111] focus:outline-none cursor-pointer"
+              className="h-9 w-full rounded-lg border border-[#DCDCD6] bg-white px-2.5 text-xs font-medium text-[#111111] focus:border-[#111111] focus:outline-none cursor-pointer sm:w-auto"
             >
               <option value="balance">Balance: High → Low</option>
               <option value="yield">Yield Earned</option>
@@ -474,7 +474,114 @@ export function VirtualAccountFactoryView() {
           </span>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Stacked Card List */}
+        <div className="divide-y divide-[#EFECE6] md:hidden">
+          {filteredAccounts.length === 0 ? (
+            <div className="px-4 py-10 text-center text-sm text-[#8A8A84]">
+              No accounts match your search.
+            </div>
+          ) : (
+            filteredAccounts.map((acct) => {
+              const liveXlm = liveSubAccountBalancesXlm[acct.muxId] ?? 0;
+              const liveYieldXlm =
+                liveXlm > 0 && liveSharePrice > 1
+                  ? Math.max(0, liveXlm - liveXlm / liveSharePrice)
+                  : 0;
+
+              return (
+                <div
+                  key={acct.id}
+                  onClick={() => openDrawer(acct.muxId)}
+                  className="space-y-3 p-4 transition-colors active:bg-[#FAFAF8] cursor-pointer"
+                >
+                  {/* Top row: Account identity + Live/Sandbox balance */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-medium text-[#111111]">
+                        {acct.label}
+                      </div>
+                      <div className="mt-0.5 truncate text-xs text-[#8A8A84]">
+                        #{acct.muxId} · {acct.customerRef} ·{' '}
+                        {isTestnet && liveXlm > 0 ? 'XLM' : acct.asset}
+                      </div>
+                    </div>
+
+                    <div className="shrink-0 text-right font-mono text-sm font-medium tabular-nums">
+                      {isTestnet ? (
+                        <div className="inline-flex flex-col items-end gap-1">
+                          <span className={liveXlm > 0 ? 'text-[#111111]' : 'text-[#8A8A84]'}>
+                            {liveXlm.toFixed(4)} XLM
+                          </span>
+                          {liveXlm > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] px-2 py-0.5 font-sans text-[10.5px] font-medium text-[#065F46]">
+                              <span
+                                className="h-1.5 w-1.5 rounded-full bg-[#059669]"
+                                aria-hidden="true"
+                              />
+                              On-Chain
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-[#111111]">
+                          {formatUsd(acct.totalValueUsdc, 2)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Middle row: W... Address CopyChip */}
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <CopyChip
+                      value={acct.wAddress}
+                      display={formatAddress(acct.wAddress, 8, 6)}
+                    />
+                  </div>
+
+                  {/* Bottom row: Yield display + Manage button */}
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      {isTestnet ? (
+                        liveXlm > 0 ? (
+                          <div className="flex flex-col">
+                            <span className="text-xs font-medium text-[#065F46]">
+                              O(1) Share Index
+                            </span>
+                            <span className="font-mono text-[11px] tabular-nums text-[#5C5C58]">
+                              {liveYieldXlm > 0
+                                ? `+${liveYieldXlm.toFixed(6)} XLM`
+                                : `idx ${liveSharePrice.toFixed(6)}`}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-[#8A8A84]">O(1) Share Index</span>
+                        )
+                      ) : (
+                        <span className="font-mono text-xs font-medium tabular-nums text-[#065F46]">
+                          +{formatUsd(acct.accruedYieldUsdc, 2)}
+                        </span>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openDrawer(acct.muxId);
+                      }}
+                      className="pressable inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-[#DCDCD6] bg-white px-3 text-xs font-medium text-[#111111] hover:bg-[#F5F4F0] cursor-pointer"
+                    >
+                      Manage
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[760px] border-collapse text-left">
             <thead>
               <tr className="border-b border-[#E6E5DF] bg-[#FAFAF8] text-[11px] font-semibold uppercase tracking-[0.06em] text-[#8A8A84]">
@@ -656,10 +763,10 @@ export function VirtualAccountFactoryView() {
             ref={drawerRef}
             tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
-            className="drawer-surface flex h-full w-full max-w-lg flex-col border-l border-[#E6E5DF] bg-white shadow-2xl focus:outline-none"
+            className="drawer-surface flex h-full w-full max-w-md flex-col border-l border-[#E6E5DF] bg-white shadow-2xl focus:outline-none"
           >
             {/* Drawer Header */}
-            <div className="flex items-start justify-between gap-4 border-b border-[#E6E5DF] px-6 py-5">
+            <div className="flex items-start justify-between gap-4 border-b border-[#E6E5DF] px-4 py-4 sm:px-6 sm:py-5">
               <div className="min-w-0">
                 <h2 id={drawerTitleId} className="truncate text-lg font-semibold text-[#111111]">
                   {activeAccount.label}
@@ -679,7 +786,7 @@ export function VirtualAccountFactoryView() {
             </div>
 
             {/* Drawer Body */}
-            <div className="flex-1 space-y-6 overflow-y-auto px-6 py-6">
+            <div className="flex-1 space-y-6 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
               {/* Balance Summary */}
               <div className="grid grid-cols-2 gap-4 rounded-xl bg-[#F5F4F0] p-4">
                 {isTestnet ? (

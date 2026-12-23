@@ -221,9 +221,11 @@ export function CopyChip({
     if (!isTruncated || !btnRef.current) return;
     const rect = btnRef.current.getBoundingClientRect();
     const placeBelow = rect.top < 110;
+    const halfWidth = Math.min(180, (window.innerWidth - 32) / 2);
+    const edgePad = halfWidth + 16;
     const clampedLeft = Math.min(
-      Math.max(rect.left + rect.width / 2, 180),
-      window.innerWidth - 180
+      Math.max(rect.left + rect.width / 2, edgePad),
+      window.innerWidth - edgePad
     );
     setTipRect({
       left: clampedLeft,
@@ -275,7 +277,7 @@ export function CopyChip({
             top: `${tipRect.top}px`,
             transform: tipRect.placeBelow ? 'translate(-50%, 0)' : 'translate(-50%, -100%)',
           }}
-          className="pointer-events-none z-[9999] w-max max-w-[360px] rounded-lg border border-[#262624] bg-[#111111] px-3 py-2 text-left font-mono text-[11px] leading-snug text-[#F7F6F3] shadow-[0_12px_32px_-8px_rgba(17,17,17,0.48)]"
+          className="pointer-events-none z-[9999] w-max max-w-[min(360px,calc(100vw-2rem))] rounded-lg border border-[#262624] bg-[#111111] px-3 py-2 text-left font-mono text-[11px] leading-snug text-[#F7F6F3] shadow-[0_12px_32px_-8px_rgba(17,17,17,0.48)]"
         >
           <span className="block break-all text-white">{value}</span>
           <span className="mt-1 block font-sans text-[10.5px] text-[#A3A39D]">
@@ -308,9 +310,11 @@ export function WAddressTerm({
     if (!elRef.current) return;
     const rect = elRef.current.getBoundingClientRect();
     const placeBelow = rect.top < 140;
+    const halfWidth = Math.min(170, (window.innerWidth - 32) / 2);
+    const edgePad = halfWidth + 16;
     const clampedLeft = Math.min(
-      Math.max(rect.left + rect.width / 2, 190),
-      window.innerWidth - 190
+      Math.max(rect.left + rect.width / 2, edgePad),
+      window.innerWidth - edgePad
     );
     setTipRect({
       left: clampedLeft,
@@ -340,7 +344,7 @@ export function WAddressTerm({
             top: `${tipRect.top}px`,
             transform: tipRect.placeBelow ? 'translate(-50%, 0)' : 'translate(-50%, -100%)',
           }}
-          className="pointer-events-none z-[9999] w-[340px] rounded-lg border border-[#262624] bg-[#111111] px-3 py-2.5 text-left font-sans text-[11.5px] leading-relaxed font-normal text-[#F7F6F3] shadow-[0_14px_34px_-8px_rgba(17,17,17,0.5)]"
+          className="pointer-events-none z-[9999] w-[340px] max-w-[calc(100vw-2rem)] rounded-lg border border-[#262624] bg-[#111111] px-3 py-2.5 text-left font-sans text-[11.5px] leading-relaxed font-normal text-[#F7F6F3] shadow-[0_14px_34px_-8px_rgba(17,17,17,0.5)]"
         >
           <span className="block text-[11px] font-semibold text-white">
             Virtual Deposit Address (CAP-0084 · 69 chars)
@@ -687,7 +691,7 @@ export function HoverHint({
       {children}
       <span
         role="tooltip"
-        className={`pointer-events-none invisible absolute z-[90] w-64 rounded-lg border border-[#262624] bg-[#111111] px-3 py-2 text-left text-[11.5px] leading-relaxed font-normal text-[#F7F6F3] opacity-0 shadow-[0_12px_32px_-8px_rgba(17,17,17,0.45)] transition-opacity duration-75 group-hover/hint:visible group-hover/hint:opacity-100 group-focus-within/hint:visible group-focus-within/hint:opacity-100 ${posClasses} ${alignClasses}`}
+        className={`hidden md:block pointer-events-none invisible absolute z-[90] w-64 rounded-lg border border-[#262624] bg-[#111111] px-3 py-2 text-left text-[11.5px] leading-relaxed font-normal text-[#F7F6F3] opacity-0 shadow-[0_12px_32px_-8px_rgba(17,17,17,0.45)] transition-opacity duration-75 group-hover/hint:visible group-hover/hint:opacity-100 group-focus-within/hint:visible group-focus-within/hint:opacity-100 ${posClasses} ${alignClasses}`}
       >
         {title && (
           <span className="mb-0.5 block text-[11px] font-semibold tracking-tight text-white">

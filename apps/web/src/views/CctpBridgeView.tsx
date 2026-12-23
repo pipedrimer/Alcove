@@ -219,7 +219,7 @@ export function CctpBridgeView() {
     <div className="space-y-8">
       {/* Clean Header */}
       <header>
-        <h1 className="font-editorial text-4xl leading-tight text-[#111111]">
+        <h1 className="font-editorial text-3xl sm:text-4xl leading-tight text-[#111111]">
           Cross-Chain Bridge
         </h1>
         <p className="mt-1.5 max-w-2xl text-[15px] leading-relaxed text-[#5C5C58]">
@@ -232,7 +232,7 @@ export function CctpBridgeView() {
       {isTestnet && (
         <div
           role="note"
-          className="flex flex-col gap-3 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF]/70 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+          className="flex flex-col gap-3 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF]/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-3.5"
         >
           <div className="flex items-start gap-2.5 text-xs leading-relaxed text-[#1E3A8A]">
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
@@ -281,7 +281,7 @@ export function CctpBridgeView() {
       {/* Clean 2-Column Layout */}
       <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
         {/* Left: Bridge Form Card */}
-        <section className="space-y-6 rounded-xl border border-[#E6E5DF] bg-white p-7 lg:col-span-6">
+        <section className="min-w-0 space-y-6 rounded-xl border border-[#E6E5DF] bg-white p-4 sm:p-6 lg:col-span-6">
           {/* From Network */}
           <div>
             <span className="mb-2 block text-xs font-medium text-[#5C5C58]">From Network</span>
@@ -312,15 +312,15 @@ export function CctpBridgeView() {
               })}
             </div>
 
-            <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#8A8A84]">
-              <span className="inline-flex items-center gap-1.5">
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-[#8A8A84] sm:gap-x-4">
+              <span className="inline-flex flex-wrap items-center gap-1.5">
                 <span>TokenMessengerV2</span>
                 <CopyChip
                   value={protocolConfig.baseSepoliaTokenMessengerV2}
                   display={formatAddress(protocolConfig.baseSepoliaTokenMessengerV2, 6, 4)}
                 />
               </span>
-              <span className="inline-flex items-center gap-1.5">
+              <span className="inline-flex flex-wrap items-center gap-1.5">
                 <span>USDC</span>
                 <CopyChip
                   value={selectedSourceUsdc}
@@ -364,10 +364,10 @@ export function CctpBridgeView() {
             </select>
 
             {selectedAccount && (
-              <div className="mt-2.5 flex items-center justify-between gap-3 rounded-lg bg-[#F5F4F0] px-3.5 py-2 text-xs">
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#F5F4F0] px-3 py-2 text-xs sm:px-3.5">
                 <CopyChip
                   value={selectedAccount.wAddress}
-                  display={formatAddress(selectedAccount.wAddress, 12, 8)}
+                  display={formatAddress(selectedAccount.wAddress, 8, 6)}
                 />
                 <span className="shrink-0 font-medium text-[#111111]">
                   ID #{selectedAccount.muxId}
@@ -497,28 +497,28 @@ export function CctpBridgeView() {
               />
             </summary>
 
-            <div className="mt-3 space-y-2.5 rounded-xl bg-[#F5F4F0] p-4 font-mono text-[11px] text-[#5C5C58]">
-              <div className="flex items-center justify-between gap-3">
+            <div className="mt-3 space-y-2.5 rounded-xl bg-[#F5F4F0] p-3.5 sm:p-4 font-mono text-[11px] text-[#5C5C58]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span>TokenMessengerV2</span>
                 <CopyChip
                   value={selectedChain.tokenMessengerV2}
-                  display={formatAddress(selectedChain.tokenMessengerV2, 8, 6)}
+                  display={formatAddress(selectedChain.tokenMessengerV2, 6, 4)}
                 />
               </div>
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span>Stellar CctpForwarder</span>
                 <CopyChip
                   value={protocolConfig.cctpForwarderId}
-                  display={formatAddress(protocolConfig.cctpForwarderId, 8, 6)}
+                  display={formatAddress(protocolConfig.cctpForwarderId, 6, 4)}
                 />
               </div>
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span>Route</span>
                 <span className="text-[#111111]">
                   Domain {selectedChain.domain} → Domain {protocolConfig.stellarDomain}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span>Encoded muxed_id</span>
                 <span className="text-[#111111]">{hookDetails.muxIdHex}</span>
               </div>
@@ -553,8 +553,8 @@ export function CctpBridgeView() {
         </section>
 
         {/* Right: Live Transfer Tracker Card */}
-        <section className="space-y-6 rounded-xl border border-[#E6E5DF] bg-white p-7 lg:col-span-6">
-          <div className="flex items-center justify-between gap-3">
+        <section className="min-w-0 space-y-6 rounded-xl border border-[#E6E5DF] bg-white p-4 sm:p-6 lg:col-span-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-[15px] font-semibold text-[#111111]">Live Transfer Tracker</h2>
               <p className="mt-0.5 text-xs text-[#8A8A84]">
@@ -585,15 +585,15 @@ export function CctpBridgeView() {
           {activeTransfer ? (
             <>
               {/* Active Transfer Summary */}
-              <div className="flex items-center justify-between gap-4 rounded-xl bg-[#F5F4F0] p-4">
-                <div className="min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#F5F4F0] p-3.5 sm:p-4">
+                <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold text-[#111111]" title={`${activeTransfer.sourceChain} → ${activeTransfer.recipientLabel}`}>
                     {activeTransfer.sourceChain} → {activeTransfer.recipientLabel}
                   </p>
                   <div className="mt-1">
                     <CopyChip
                       value={activeTransfer.recipientWAddress}
-                      display={formatAddress(activeTransfer.recipientWAddress, 10, 6)}
+                      display={formatAddress(activeTransfer.recipientWAddress, 8, 6)}
                     />
                   </div>
                 </div>

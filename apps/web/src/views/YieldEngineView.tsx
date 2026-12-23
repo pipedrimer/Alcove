@@ -227,20 +227,21 @@ export function YieldEngineView() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 w-full sm:w-auto shrink-0">
           <HoverHint
             title="Harvest Yield"
             hint="Compounds earned pool interest into the vault and bumps the global share index in a single O(1) transaction."
             position="bottom"
             align="right"
+            className="w-full sm:w-auto"
           >
             <button
               type="button"
               disabled={isTripped || liveTxPending}
               onClick={handleHarvest}
-              className="pressable inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[#DCDCD6] bg-white px-4 text-sm font-medium text-[#111111] hover:bg-[#F5F4F0] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+              className="pressable inline-flex h-10 w-full sm:w-auto items-center justify-center gap-2 rounded-lg border border-[#DCDCD6] bg-white px-4 text-sm font-medium text-[#111111] hover:bg-[#F5F4F0] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
             >
-              <Sparkles className="h-4 w-4 text-[#065F46]" aria-hidden="true" />
+              <Sparkles className="h-4 w-4 shrink-0 text-[#065F46]" aria-hidden="true" />
               {liveTxPending ? 'Confirming…' : isLiveTestnet ? 'Harvest Yield (Testnet)' : 'Harvest Yield'}
             </button>
           </HoverHint>
@@ -254,14 +255,15 @@ export function YieldEngineView() {
             }
             position="bottom"
             align="right"
+            className="w-full sm:w-auto"
           >
             <button
               type="button"
               disabled={isTripped || liveTxPending}
               onClick={() => triggerOmnibusSweep()}
-              className="pressable inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#111111] px-4 text-sm font-medium text-white hover:bg-[#262624] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+              className="pressable inline-flex h-10 w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-[#111111] px-4 text-sm font-medium text-white hover:bg-[#262624] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
             >
-              <RefreshCw className="h-4 w-4" aria-hidden="true" />
+              <RefreshCw className="h-4 w-4 shrink-0" aria-hidden="true" />
               {liveTxPending ? 'Confirming…' : isLiveTestnet ? 'Sweep Idle Cash (Testnet)' : 'Sweep Idle Cash'}
             </button>
           </HoverHint>
@@ -272,7 +274,7 @@ export function YieldEngineView() {
       {isTripped && (
         <div
           role="alert"
-          className="flex flex-col gap-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-6 py-4 sm:flex-row sm:items-center sm:justify-between"
+          className="flex flex-col gap-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4 sm:px-6 sm:py-4 sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="flex items-start gap-3">
             <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-[#B91C1C]" aria-hidden="true" />
@@ -296,7 +298,7 @@ export function YieldEngineView() {
           <button
             type="button"
             onClick={() => setActiveView('oracle')}
-            className="pressable inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-[#FECACA] bg-white px-3.5 text-xs font-medium text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
+            className="pressable inline-flex h-9 w-full sm:w-auto shrink-0 items-center justify-center rounded-lg border border-[#FECACA] bg-white px-3.5 text-xs font-medium text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
           >
             Open Safety Shield
           </button>
@@ -305,11 +307,11 @@ export function YieldEngineView() {
 
       {/* 3-Column Summary Bar */}
       <div className="grid grid-cols-1 divide-y divide-[#E6E5DF] rounded-xl border border-[#E6E5DF] bg-white md:grid-cols-3 md:divide-x md:divide-y-0">
-        <div className="p-6">
+        <div className="p-4 sm:p-6">
           <div className="text-xs font-medium text-[#8A8A84]">
             {isTestnetMode ? 'Live Testnet Strategy APY' : 'Blended APY'}
           </div>
-          <div className="mt-2 font-mono text-3xl font-semibold tracking-tight tabular-nums text-[#065F46]">
+          <div className="mt-2 font-mono text-2xl sm:text-3xl font-semibold tracking-tight tabular-nums text-[#065F46]">
             {isTestnetMode ? '7.20%' : `${blendedApyPct.toFixed(2)}%`}
           </div>
           <div className="mt-1.5 flex items-center gap-2 font-mono text-xs text-[#5C5C58] tabular-nums">
@@ -336,11 +338,11 @@ export function YieldEngineView() {
           </div>
         </div>
 
-        <div className="p-6">
+        <div className="p-4 sm:p-6">
           <div className="text-xs font-medium text-[#8A8A84]">
             {isTestnetMode ? 'Deployed in Yield (On-Chain)' : 'Earning in Yield'}
           </div>
-          <div className="mt-2 font-mono text-3xl font-semibold tracking-tight tabular-nums text-[#111111]">
+          <div className="mt-2 font-mono text-2xl sm:text-3xl font-semibold tracking-tight tabular-nums text-[#111111]">
             {isTestnetMode
               ? liveVaultMetrics
                 ? `${liveVaultMetrics.deployedXlm.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} XLM`
@@ -356,11 +358,11 @@ export function YieldEngineView() {
           </div>
         </div>
 
-        <div className="p-6">
+        <div className="p-4 sm:p-6">
           <div className="text-xs font-medium text-[#8A8A84]">
             {isTestnetMode ? 'Instant-Exit Buffer (On-Chain)' : 'Instant-Exit Buffer'}
           </div>
-          <div className="mt-2 font-mono text-3xl font-semibold tracking-tight tabular-nums text-[#111111]">
+          <div className="mt-2 font-mono text-2xl sm:text-3xl font-semibold tracking-tight tabular-nums text-[#111111]">
             {isTestnetMode
               ? liveVaultMetrics
                 ? `${liveVaultMetrics.idleXlm.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} XLM`
@@ -375,7 +377,7 @@ export function YieldEngineView() {
 
       {/* Live On-Chain YieldAdapter Banner when in Testnet Mode */}
       {isLiveTestnet && liveVaultMetrics && (
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-6 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-4 sm:px-6 sm:py-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="h-2 w-2 rounded-full bg-[#059669]" aria-hidden="true" />
@@ -391,7 +393,7 @@ export function YieldEngineView() {
             href={`${protocolConfig.stellarExpertBase}/contract/${protocolConfig.yieldAdapterId}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#A7F3D0] bg-white px-3.5 py-2 text-xs font-medium text-[#065F46] hover:bg-[#F7F6F3]"
+            className="inline-flex w-full sm:w-auto shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[#A7F3D0] bg-white px-3.5 py-2 text-xs font-medium text-[#065F46] hover:bg-[#F7F6F3]"
           >
             Inspect on Stellar Expert
             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
@@ -402,7 +404,7 @@ export function YieldEngineView() {
       {/* 2-Column Main Layout */}
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
         {/* Left (7 cols): Active Yield Sleeves */}
-        <section className="rounded-xl border border-[#E6E5DF] bg-white p-6 sm:p-7 lg:col-span-7">
+        <section className="rounded-xl border border-[#E6E5DF] bg-white p-4 sm:p-6 lg:col-span-7">
           <div className="flex flex-wrap items-baseline justify-between gap-2 pb-5 border-b border-[#F0EFEA]">
             <div>
               <h2 className="text-base font-semibold text-[#111111]">
@@ -626,7 +628,7 @@ export function YieldEngineView() {
         </section>
 
         {/* Right (5 cols): Auto-Sweep Rules */}
-        <section className="flex flex-col justify-between rounded-xl border border-[#E6E5DF] bg-white p-6 sm:p-7 lg:col-span-5">
+        <section className="flex flex-col justify-between rounded-xl border border-[#E6E5DF] bg-white p-4 sm:p-6 lg:col-span-5">
           <div className="space-y-6">
             <div>
               <h2 className="text-base font-semibold text-[#111111]">Auto-Sweep Rules</h2>
@@ -718,11 +720,11 @@ export function YieldEngineView() {
             </div>
 
             {/* Projected Earnings */}
-            <div className="rounded-xl bg-[#F5F4F0] p-5">
+            <div className="rounded-xl bg-[#F5F4F0] p-4 sm:p-5">
               <div className="text-xs font-medium text-[#5C5C58]">Projected Earnings</div>
-              <div className="mt-3 grid grid-cols-2 gap-4">
+              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
                 <div>
-                  <div className="font-mono text-xl font-semibold text-[#111111] tabular-nums">
+                  <div className="font-mono text-lg sm:text-xl font-semibold text-[#111111] tabular-nums whitespace-nowrap">
                     {isLiveTestnet && liveVaultMetrics
                       ? `+${formatNumber(projectedDailyYieldXlm, 4)} XLM`
                       : isTestnetMode
@@ -732,7 +734,7 @@ export function YieldEngineView() {
                   <div className="mt-0.5 text-xs text-[#8A8A84]">per day</div>
                 </div>
                 <div>
-                  <div className="font-mono text-xl font-semibold text-[#065F46] tabular-nums">
+                  <div className="font-mono text-lg sm:text-xl font-semibold text-[#065F46] tabular-nums whitespace-nowrap">
                     {isLiveTestnet && liveVaultMetrics
                       ? `+${formatNumber(projectedAnnualYieldXlm, 4)} XLM`
                       : isTestnetMode
@@ -766,10 +768,10 @@ export function YieldEngineView() {
       </div>
 
       {/* Full-Width Interactive O(1) Share Math Card */}
-      <section className="rounded-xl border border-[#E6E5DF] bg-white p-6 sm:p-7">
+      <section className="rounded-xl border border-[#E6E5DF] bg-white p-4 sm:p-6">
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-center">
           {/* Left: Formula + Plain-English Explanation */}
-          <div className="space-y-4 lg:col-span-6">
+          <div className="space-y-4 lg:col-span-6 min-w-0">
             <div>
               <h2 className="text-base font-semibold text-[#111111]">
                 How your share of yield is calculated
@@ -780,7 +782,7 @@ export function YieldEngineView() {
               </p>
             </div>
 
-            <div className="rounded-lg border border-[#E6E5DF] bg-[#F5F4F0] px-4 py-3 font-mono text-xs sm:text-sm text-[#111111] overflow-x-auto">
+            <div className="max-w-full rounded-lg border border-[#E6E5DF] bg-[#F5F4F0] px-4 py-3 font-mono text-xs sm:text-sm text-[#111111] overflow-x-auto">
               account_value = shares × total_managed_assets ÷ total_shares
             </div>
           </div>

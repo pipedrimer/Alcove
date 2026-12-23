@@ -361,7 +361,7 @@ stellar contract invoke \\
       </div>
 
       {/* Card 1: Verified Live Stellar Testnet Contracts & Transactions */}
-      <section className="rounded-xl border border-[#E6E5DF] bg-white p-6 sm:p-7 space-y-8">
+      <section className="rounded-xl border border-[#E6E5DF] bg-white p-4 sm:p-6 space-y-8">
         {/* Deployed Contracts Table */}
         <div>
           <div className="flex flex-wrap items-baseline justify-between gap-2 pb-4 border-b border-[#F0EFEA]">
@@ -378,7 +378,35 @@ stellar contract invoke \\
             </span>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Stacked Card List (< md) */}
+          <div className="md:hidden divide-y divide-[#F0EFEA]">
+            {DEPLOYED_CONTRACTS.map((item) => (
+              <div key={item.contractId} className="py-4 first:pt-4 last:pb-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-sm text-[#111111]">{item.name}</span>
+                  <a
+                    href={`${protocolConfig.stellarExpertBase}/contract/${item.contractId}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[#1D4ED8] hover:underline"
+                  >
+                    Stellar Expert
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </a>
+                </div>
+                <p className="mt-1 text-xs text-[#8A8A84]">{item.role}</p>
+                <div className="mt-2.5">
+                  <CopyChip
+                    value={item.contractId}
+                    display={formatAddress(item.contractId, 8, 6)}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop Table (md+) */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-[#F0EFEA] text-xs font-medium text-[#8A8A84]">
@@ -435,11 +463,42 @@ stellar contract invoke \\
             </span>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Stacked Card List (< md) */}
+          <div className="md:hidden divide-y divide-[#F0EFEA]">
+            {EXECUTION_PROOFS.map((proof) => (
+              <div key={proof.txHash} className="py-4 first:pt-4 last:pb-1">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 text-sm font-medium text-[#111111]">
+                    <span className="font-mono text-xs text-[#8A8A84] mr-1.5">#{proof.num} ·</span>
+                    <span>{proof.action}</span>
+                  </div>
+                  <a
+                    href={`${protocolConfig.stellarExpertBase}/tx/${proof.txHash}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex shrink-0 items-center gap-1 font-mono text-xs font-medium text-[#1D4ED8] hover:underline"
+                  >
+                    View Tx
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </a>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-[#5C5C58]">{proof.result}</p>
+                <div className="mt-2.5">
+                  <CopyChip
+                    value={proof.txHash}
+                    display={formatAddress(proof.txHash, 8, 6)}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop Table (md+) */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-[#F0EFEA] text-xs font-medium text-[#8A8A84]">
-                  <th className="py-3 pr-3 font-medium w-10">#</th>
+                  <th className="py-3 pr-3 font-medium">#</th>
                   <th className="py-3 px-3 font-medium">Action</th>
                   <th className="py-3 px-3 font-medium">Key On-Chain Result</th>
                   <th className="py-3 pl-3 text-right font-medium">Proof</th>
@@ -479,7 +538,7 @@ stellar contract invoke \\
       </section>
 
       {/* Card 2: Ecosystem Contracts Directory */}
-      <section className="rounded-xl border border-[#E6E5DF] bg-white p-6 sm:p-7 space-y-5">
+      <section className="rounded-xl border border-[#E6E5DF] bg-white p-4 sm:p-6 space-y-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between pb-4 border-b border-[#F0EFEA]">
           <div>
             <h2 className="text-base font-semibold text-[#111111]">
@@ -528,72 +587,116 @@ stellar contract invoke \\
           })}
         </div>
 
-        {/* Directory Table */}
+        {/* Directory Table & Mobile List */}
         {filteredDirectory.length === 0 ? (
           <div className="py-10 text-center text-sm text-[#8A8A84]">
             No contracts match &ldquo;{directoryQuery}&rdquo;.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-[#F0EFEA] text-xs font-medium text-[#8A8A84]">
-                  <th className="py-2.5 pr-4 font-medium">Contract</th>
-                  <th className="py-2.5 px-3 font-medium">Category</th>
-                  <th className="py-2.5 px-3 font-medium">Address</th>
-                  <th className="py-2.5 pl-3 text-right font-medium">Explorer</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#F0EFEA]">
-                {filteredDirectory.map((entry) => {
-                  const explorerHref =
-                    entry.explorer === 'basescan'
-                      ? `${BASESCAN_SEPOLIA_BASE}/address/${entry.address}`
-                      : `${protocolConfig.stellarExpertBase}/contract/${entry.address}`;
-                  const explorerLabel =
-                    entry.explorer === 'basescan' ? 'BaseScan' : 'Stellar Expert';
+          <>
+            {/* Mobile Stacked Card List (< md) */}
+            <div className="md:hidden divide-y divide-[#F0EFEA]">
+              {filteredDirectory.map((entry) => {
+                const explorerHref =
+                  entry.explorer === 'basescan'
+                    ? `${BASESCAN_SEPOLIA_BASE}/address/${entry.address}`
+                    : `${protocolConfig.stellarExpertBase}/contract/${entry.address}`;
+                const explorerLabel =
+                  entry.explorer === 'basescan' ? 'BaseScan' : 'Stellar Expert';
 
-                  return (
-                    <tr key={`${entry.category}-${entry.name}`}>
-                      <td className="py-3.5 pr-4">
-                        <div className="font-medium text-[#111111]">{entry.name}</div>
-                        <div className="mt-0.5 text-xs text-[#8A8A84]">{entry.role}</div>
-                      </td>
-                      <td className="py-3.5 px-3 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${CATEGORY_PILL_STYLES[entry.category]}`}
-                        >
-                          {entry.category}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-3 whitespace-nowrap">
-                        <CopyChip
-                          value={entry.address}
-                          display={formatAddress(entry.address, 8, 6)}
-                        />
-                      </td>
-                      <td className="py-3.5 pl-3 text-right whitespace-nowrap">
-                        <a
-                          href={explorerHref}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-xs font-medium text-[#1D4ED8] hover:underline"
-                        >
-                          {explorerLabel}
-                          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                        </a>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                return (
+                  <div key={`${entry.category}-${entry.name}`} className="py-4 first:pt-2 last:pb-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-medium text-sm text-[#111111]">{entry.name}</span>
+                      <span
+                        className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${CATEGORY_PILL_STYLES[entry.category]}`}
+                      >
+                        {entry.category}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-[#8A8A84]">{entry.role}</p>
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <CopyChip
+                        value={entry.address}
+                        display={formatAddress(entry.address, 8, 6)}
+                      />
+                      <a
+                        href={explorerHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[#1D4ED8] hover:underline"
+                      >
+                        {explorerLabel}
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      </a>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table (md+) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-[#F0EFEA] text-xs font-medium text-[#8A8A84]">
+                    <th className="py-2.5 pr-4 font-medium">Contract</th>
+                    <th className="py-2.5 px-3 font-medium">Category</th>
+                    <th className="py-2.5 px-3 font-medium">Address</th>
+                    <th className="py-2.5 pl-3 text-right font-medium">Explorer</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F0EFEA]">
+                  {filteredDirectory.map((entry) => {
+                    const explorerHref =
+                      entry.explorer === 'basescan'
+                        ? `${BASESCAN_SEPOLIA_BASE}/address/${entry.address}`
+                        : `${protocolConfig.stellarExpertBase}/contract/${entry.address}`;
+                    const explorerLabel =
+                      entry.explorer === 'basescan' ? 'BaseScan' : 'Stellar Expert';
+
+                    return (
+                      <tr key={`${entry.category}-${entry.name}`}>
+                        <td className="py-3.5 pr-4">
+                          <div className="font-medium text-[#111111]">{entry.name}</div>
+                          <div className="mt-0.5 text-xs text-[#8A8A84]">{entry.role}</div>
+                        </td>
+                        <td className="py-3.5 px-3 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${CATEGORY_PILL_STYLES[entry.category]}`}
+                          >
+                            {entry.category}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-3 whitespace-nowrap">
+                          <CopyChip
+                            value={entry.address}
+                            display={formatAddress(entry.address, 8, 6)}
+                          />
+                        </td>
+                        <td className="py-3.5 pl-3 text-right whitespace-nowrap">
+                          <a
+                            href={explorerHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-medium text-[#1D4ED8] hover:underline"
+                          >
+                            {explorerLabel}
+                            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                          </a>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
 
       {/* Card 3: Interactive W... Address Inspector */}
-      <section className="rounded-xl border border-[#E6E5DF] bg-white p-6 sm:p-7 space-y-6">
+      <section className="rounded-xl border border-[#E6E5DF] bg-white p-4 sm:p-6 space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-[#111111]">
@@ -633,7 +736,7 @@ stellar contract invoke \\
                 setDeriveError(null);
               }}
               spellCheck={false}
-              className="w-full rounded-lg border border-[#DCDCD6] bg-[#F5F4F0] px-3.5 py-2.5 font-mono text-xs text-[#111111] focus:border-[#111111] focus:bg-white focus:outline-none"
+              className="w-full max-w-full rounded-lg border border-[#DCDCD6] bg-[#F5F4F0] px-3 sm:px-3.5 py-2.5 font-mono text-xs sm:text-sm text-[#111111] focus:border-[#111111] focus:bg-white focus:outline-none"
             />
           </div>
 
@@ -651,7 +754,7 @@ stellar contract invoke \\
               value={customMuxId}
               onChange={(e) => deriveFromId(e.target.value)}
               placeholder="e.g. 1001"
-              className="w-48 rounded-lg border border-[#DCDCD6] bg-white px-2.5 py-1.5 font-mono text-xs text-[#111111] focus:border-[#111111] focus:outline-none"
+              className="w-full sm:w-48 rounded-lg border border-[#DCDCD6] bg-white px-2.5 py-1.5 font-mono text-xs text-[#111111] focus:border-[#111111] focus:outline-none"
             />
             <div className="flex flex-wrap items-center gap-1.5">
               {PRESET_MUX_IDS.map((preset) => {
@@ -814,9 +917,9 @@ stellar contract invoke \\
       </section>
 
       {/* Card 3: Collapsible Developer Integration Snippets */}
-      <details className="group rounded-xl border border-[#E6E5DF] bg-white">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-4 p-6 sm:px-7 [&::-webkit-details-marker]:hidden">
-          <div>
+      <details className="group max-w-full rounded-xl border border-[#E6E5DF] bg-white">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-4 p-4 sm:p-6 [&::-webkit-details-marker]:hidden">
+          <div className="min-w-0">
             <h2 className="text-base font-semibold text-[#111111]">
               Developer Integration Snippets
             </h2>
@@ -831,7 +934,7 @@ stellar contract invoke \\
           />
         </summary>
 
-        <div className="border-t border-[#F0EFEA] px-6 pb-6 pt-5 sm:px-7 space-y-4">
+        <div className="min-w-0 border-t border-[#F0EFEA] px-4 pb-4 pt-4 sm:px-6 sm:pb-6 sm:pt-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-[#F5F4F0] p-1">
               {(['rust', 'typescript', 'cli'] as CodeTabId[]).map((tab) => {
@@ -872,7 +975,7 @@ stellar contract invoke \\
             </button>
           </div>
 
-          <pre className="overflow-x-auto rounded-lg border border-[#E6E5DF] bg-[#F5F4F0] p-5 font-mono text-xs leading-relaxed text-[#111111]">
+          <pre className="max-w-full overflow-x-auto rounded-lg border border-[#E6E5DF] bg-[#F5F4F0] p-4 sm:p-5 font-mono text-[11px] sm:text-xs leading-relaxed text-[#111111]">
             <code>{snippets[activeTab].code}</code>
           </pre>
         </div>
