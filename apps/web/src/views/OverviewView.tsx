@@ -73,6 +73,21 @@ const COMPARISON = [
   },
 ];
 
+const STELLAR_TECH = [
+  {
+    name: 'W... addresses (CAP-0084)',
+    text: 'The account number is part of the address. A payment needs no memo, and no contract has to be deployed for each customer.',
+  },
+  {
+    name: 'Soroban smart contract',
+    text: 'One contract holds every balance and enforces the rules: only the owner withdraws, and a platform collects only what was approved.',
+  },
+  {
+    name: 'Contract authorization',
+    text: "The customer's own Stellar wallet signs each withdrawal and each approval. The contract refuses the call without it.",
+  },
+];
+
 const SYNAPSE_URL =
   'https://www.nbcnews.com/business/consumer/-no-money-thousands-americans-see-savings-vanish-synapse-fintech-crisi-rcna181419';
 
@@ -182,6 +197,25 @@ export function OverviewView() {
         </ol>
       </section>
 
+      <section aria-labelledby="stellar">
+        <h2 id="stellar" className="font-editorial text-3xl">
+          Built on Stellar
+        </h2>
+        <p className="mt-4 max-w-3xl text-base leading-relaxed text-[#111111]">
+          Protocol 30&apos;s new <WAddressTerm /> addresses give every customer their own deposit
+          address inside one smart contract, and that contract lets only the customer&apos;s own
+          wallet withdraw.
+        </p>
+        <dl className="mt-6 grid gap-x-8 gap-y-6 md:grid-cols-3">
+          {STELLAR_TECH.map((tech) => (
+            <div key={tech.name} className="border-t border-[#111111] pt-3">
+              <dt className="text-[15px] font-semibold">{tech.name}</dt>
+              <dd className="mt-1.5 text-sm leading-relaxed text-[#5C5C58]">{tech.text}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+
       <section aria-labelledby="difference">
         <h2 id="difference" className="font-editorial text-3xl">
           What changes for you
@@ -250,8 +284,8 @@ export function OverviewView() {
         </p>
       </section>
 
-      <section aria-labelledby="why" className="grid gap-6 md:grid-cols-3">
-        <h2 id="why" className="font-editorial text-3xl md:col-span-3">
+      <section aria-labelledby="why" className="grid gap-6 md:grid-cols-2">
+        <h2 id="why" className="font-editorial text-3xl md:col-span-2">
           Why it works
         </h2>
         <div>
@@ -270,13 +304,6 @@ export function OverviewView() {
             A hotel blocks an amount on your card and charges what you owe. This is the same idea for
             a balance you own. Delivering is still the platform&apos;s job, and the contract does not
             check it.
-          </p>
-        </div>
-        <div>
-          <h3 className="text-[15px] font-semibold">One contract for every customer</h3>
-          <p className="mt-1.5 text-sm leading-relaxed text-[#5C5C58]">
-            Each customer gets a <WAddressTerm /> address into one shared vault. Nothing has to be
-            deployed for them, and people can pay straight to that address.
           </p>
         </div>
       </section>
