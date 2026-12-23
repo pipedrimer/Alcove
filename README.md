@@ -7,7 +7,9 @@
 
 **Use a platform without handing it your money.**
 
-**The problem.** When you add money to a platform, it often goes into a wallet the platform controls. If the platform is hacked, freezes withdrawals or shuts down, your balance can go with it. In 2024 the fintech company Synapse went bankrupt, and [more than 100,000 people were locked out of their money](https://www.nbcnews.com/business/consumer/-no-money-thousands-americans-see-savings-vanish-synapse-fintech-crisi-rcna181419).
+**The problem.** When you add money to a platform, it often goes into the platform's own wallets. The balance you see is just a number on a screen. If the platform is hacked, misuses the money or shuts down, your balance can go with it.
+
+FTX customers saw a balance on their screen while their deposits were being spent elsewhere. FTX collapsed in 2022, and [the judge put their losses at $8 billion](https://www.csmonitor.com/layout/set/amphtml/USA/Justice/2024/0329/Sam-Bankman-Fried-s-25-year-sentence-shows-crypto-schemers-can-t-hide). In 2024 the fintech company Synapse went bankrupt, and [more than 100,000 people were locked out of their money](https://www.nbcnews.com/business/consumer/-no-money-thousands-americans-see-savings-vanish-synapse-fintech-crisi-rcna181419).
 
 **The answer.** With Alcove, your balance on the platform stays yours. Only you can withdraw it. When you buy something, you approve that amount, and it is all the platform can collect. The platform knows the order is covered before it delivers.
 

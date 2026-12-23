@@ -52,9 +52,14 @@ const FITS = [
 
 const COMPARISON = [
   {
-    question: 'Who can withdraw?',
-    usual: 'The platform, when you ask it to',
-    alcove: 'Only you',
+    question: 'Where is your money?',
+    usual: "In the platform's own wallets. Your balance is a number on a screen",
+    alcove: 'In a public contract, in an account your wallet owns',
+  },
+  {
+    question: 'Who can move it?',
+    usual: 'The platform, without asking you',
+    alcove: 'Only you. A platform gets only what you approved',
   },
   {
     question: 'The platform is hacked',
@@ -88,6 +93,8 @@ const STELLAR_TECH = [
   },
 ];
 
+const FTX_URL =
+  'https://www.csmonitor.com/layout/set/amphtml/USA/Justice/2024/0329/Sam-Bankman-Fried-s-25-year-sentence-shows-crypto-schemers-can-t-hide';
 const SYNAPSE_URL =
   'https://www.nbcnews.com/business/consumer/-no-money-thousands-americans-see-savings-vanish-synapse-fintech-crisi-rcna181419';
 
@@ -114,8 +121,9 @@ export function OverviewView() {
             Use a platform without handing it your money.
           </h1>
           <p className="mt-4 max-w-xl text-base leading-relaxed text-[#5C5C58]">
-            When you add money to a platform, it often goes into a wallet the platform controls. If
-            the platform is hacked, freezes withdrawals or shuts down, your balance can go with it.
+            When you add money to a platform, it often goes into the platform&apos;s own wallets. The
+            balance you see is just a number on a screen. If the platform is hacked, misuses the
+            money or shuts down, your balance can go with it.
           </p>
           <p className="mt-3 max-w-xl text-base leading-relaxed text-[#111111]">
             With Alcove, your balance on the platform stays yours. Only you can withdraw it. When you
@@ -253,8 +261,18 @@ export function OverviewView() {
           </table>
         </Panel>
         <p className="mt-3 max-w-3xl text-sm leading-relaxed text-[#5C5C58]">
-          This happens. In 2024 the fintech company Synapse went bankrupt, and more than 100,000
-          people were locked out of their money.{' '}
+          This happens. FTX customers saw a balance on their screen while their deposits were being
+          spent elsewhere. FTX collapsed in 2022, and the judge put their losses at $8 billion.{' '}
+          <a
+            href={FTX_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-[#1D4ED8] hover:underline"
+          >
+            CS Monitor ↗
+          </a>{' '}
+          In 2024 the fintech company Synapse went bankrupt, and more than 100,000 people were locked
+          out of their money.{' '}
           <a
             href={SYNAPSE_URL}
             target="_blank"
