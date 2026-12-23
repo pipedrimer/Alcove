@@ -22,7 +22,7 @@ You add 100 and place an order for 30:
 
 Alcove is a working prototype on **Stellar Testnet**. It uses test money, has not had an outside security audit, and must not be used with real money.
 
-**[Live demo](https://usealcove.netlify.app)** · **[Check it yourself](#check-it-yourself)** · **[How to run](#how-to-run)** · **[For the judges](#for-the-judges)** · **[Testnet proofs](#live-on-stellar-testnet)** · **[What is not finished](#what-is-not-finished)** · **[What you have to trust](#what-you-have-to-trust)**
+**[Live demo](https://usealcove.netlify.app)** · **[Check it yourself](#check-it-yourself)** · **[How to run](#how-to-run)** · **[For the judges](#for-the-judges)** · **[Stellar technology](#what-it-uses-from-stellar)** · **[Testnet proofs](#live-on-stellar-testnet)** · **[What is not finished](#what-is-not-finished)** · **[What you have to trust](#what-you-have-to-trust)**
 
 ---
 
@@ -68,6 +68,18 @@ The customer can add money without giving up control of it. The platform doesn't
 5. **Lets only the owner withdraw.** This works even while new deposits are paused. Only amounts on hold for an order are left out.
 
 The money stays in the vault the whole time. It is not lent or invested, and balances are exact.
+
+---
+
+## What it uses from Stellar
+
+| Stellar technology | What Alcove does with it |
+|---|---|
+| **`W...` addresses** ([CAP-0084](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0084.md), new in Protocol 30) | Give every customer their own deposit address inside one contract. No memo, and no contract per customer. |
+| **Smart contracts** (Soroban, written in Rust) | Hold the balances and enforce the rules: only the owner withdraws, and a platform collects only what was approved. |
+| **Contract authorization** (`require_auth`) | The customer's own Stellar wallet signs each withdrawal and each approval. |
+| **Stellar Asset Contract** | Lets the vault hold XLM through Stellar's standard token interface. The token is chosen at deployment. Only XLM has been tested. |
+| **Transfer events** | An ordinary payment to a `W...` address records the account number, which is how the service knows whose it is. |
 
 ---
 
@@ -121,7 +133,7 @@ On Windows without the MSVC linker, use `cargo +stable-x86_64-pc-windows-gnu tes
 | Judged on | Where to look |
 |---|---|
 | **Working product (30)** | One contract on Testnet and [13 recorded transactions](#live-on-stellar-testnet). Anyone can claim, deposit, order, collect and withdraw from the browser. The site has no sample data or simulation mode. |
-| **Innovation (25)** | Card-style holds on a balance the customer still owns, for many customers in one vault, using the contract addresses that Protocol 30 introduced. [What is and isn't new](#questions-people-ask). |
+| **Innovation (25)** | Card-style holds on a balance the customer still owns, for many customers in one vault, using the [contract addresses that Protocol 30 introduced](#what-it-uses-from-stellar). [What is and isn't new](#questions-people-ask). |
 | **Market fit (25)** | [Who it is for](#who-it-is-for), and who it is not for. |
 | **Code quality (20)** | A 20 KB contract with 20 tests. One of them runs 3,000 random actions and checks that no money appears or disappears. An on-chain verifier, and plain lists of [what is not finished](#what-is-not-finished) and [what you have to trust](#what-you-have-to-trust). |
 
