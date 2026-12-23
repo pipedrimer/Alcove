@@ -93,8 +93,8 @@ const STELLAR_TECH = [
   },
 ];
 
-const FTX_URL =
-  'https://www.csmonitor.com/layout/set/amphtml/USA/Justice/2024/0329/Sam-Bankman-Fried-s-25-year-sentence-shows-crypto-schemers-can-t-hide';
+const HACKS_URL =
+  'https://www.trmlabs.com/resources/blog/a-record-year-for-crypto-hacks-with-nearly-usd-9-billion-stolen';
 const SYNAPSE_URL =
   'https://www.nbcnews.com/business/consumer/-no-money-thousands-americans-see-savings-vanish-synapse-fintech-crisi-rcna181419';
 
@@ -261,17 +261,21 @@ export function OverviewView() {
           </table>
         </Panel>
         <p className="mt-3 max-w-3xl text-sm leading-relaxed text-[#5C5C58]">
-          This happens. FTX customers saw a balance on their screen while their deposits were being
-          spent elsewhere. FTX collapsed in 2022, and the judge put their losses at $8 billion.{' '}
+          2026 is the worst year on record for crypto hacks. Almost $9 billion was stolen, in nearly
+          three times as many hacks as in 2025. Attackers who got hold of keys and internal systems
+          took the most, including from the DeFi projects KelpDAO and Drift.{' '}
           <a
-            href={FTX_URL}
+            href={HACKS_URL}
             target="_blank"
             rel="noopener noreferrer"
             className="font-medium text-[#1D4ED8] hover:underline"
           >
-            CS Monitor ↗
+            TRM Labs ↗
           </a>{' '}
-          In 2024 the fintech company Synapse went bankrupt, and more than 100,000 people were locked
+          With Alcove, a platform has no key that can empty your balance.
+        </p>
+        <p className="mt-3 max-w-3xl text-sm leading-relaxed text-[#5C5C58]">
+          A platform can also just fail. In 2024 the fintech company Synapse went bankrupt, and more than 100,000 people were locked
           out of their money.{' '}
           <a
             href={SYNAPSE_URL}
