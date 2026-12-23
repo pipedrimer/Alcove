@@ -1,15 +1,6 @@
-import {
-  Account,
-  Contract,
-  Keypair,
-  Networks,
-  TransactionBuilder,
-  nativeToScVal,
-  rpc,
-  scValToNative,
-  xdr,
-} from '@stellar/stellar-sdk';
+import { Keypair, nativeToScVal, rpc, xdr } from '@stellar/stellar-sdk';
 import deployments from '../../../../config/deployments.json';
+import { env, errorText, json, readContract, sendContractCall } from '../lib/stellar.mts';
 
 /**
  * Publishes USDC/USD to the Testnet OracleGuard from two independent sources:
@@ -19,9 +10,12 @@ import deployments from '../../../../config/deployments.json';
  * If either source fails, nothing is published. The feeds then go stale and the vault stops
  * sweeping, while withdrawals stay open. Unusual prices are published as they are, because
  * judging them is the job of the contract.
+ *
+ * After that it harvests the interest earned in Blend. Anyone can call that function.
  */
 
 const RPC_URL = deployments.rpcUrl;
+const VAULT_ID = deployments.contracts.omnibusVault.contractId;
 const ORACLE_GUARD_ID = deployments.contracts.oracleGuard.contractId;
 const REFLECTOR_EXTERNAL_ORACLE_ID = deployments.externalContracts.reflectorExternalOracle;
 const BITSTAMP_TICKER_URL = 'https://www.bitstamp.net/api/v2/ticker/usdcusd/';
@@ -32,38 +26,6 @@ interface PriceQuote {
   price: bigint;
   /** Unix time in seconds reported by the source. */
   timestamp: bigint;
-}
-
-declare const Netlify: {
-  env: {
-    get(key: string): string | undefined;
-  };
-};
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
-
-async function readContract(
-  server: rpc.Server,
-  contractId: string,
-  method: string,
-  ...args: xdr.ScVal[]
-): Promise<unknown> {
-  // Read-only simulation: the source account does not need to be real or funded.
-  const source = new Account(deployments.accounts.guardian, '0');
-  const tx = new TransactionBuilder(source, { fee: '100', networkPassphrase: Networks.TESTNET })
-    .addOperation(new Contract(contractId).call(method, ...args))
-    .setTimeout(30)
-    .build();
-  const sim = await server.simulateTransaction(tx);
-  if (!rpc.Api.isSimulationSuccess(sim) || !sim.result?.retval) {
-    throw new Error(`${method}() simulation failed on ${contractId}`);
-  }
-  return scValToNative(sim.result.retval);
 }
 
 export async function fetchReflectorQuote(server: rpc.Server): Promise<PriceQuote> {
@@ -96,11 +58,9 @@ export async function fetchBitstampQuote(): Promise<PriceQuote> {
 }
 
 export default async function handler(_req: Request): Promise<Response> {
-  const env = (key: string) =>
-    (typeof Netlify !== 'undefined' ? Netlify.env.get(key) : undefined) || process.env[key];
   const guardianSecret = env('GUARDIAN_SECRET_KEY') || env('GUARDIAN_SECRET');
   if (!guardianSecret) {
-    console.warn('[oracle-keeper] GUARDIAN_SECRET is not configured; skipping.');
+    console.warn('[oracle-keeper] GUARDIAN_SECRET_KEY is not configured; skipping.');
     return json({ skipped: true, reason: 'missing_guardian_secret' });
   }
 
@@ -111,44 +71,33 @@ export default async function handler(_req: Request): Promise<Response> {
   try {
     [primary, secondary] = await Promise.all([fetchReflectorQuote(server), fetchBitstampQuote()]);
   } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
+    const reason = errorText(err);
     console.error(`[oracle-keeper] Price source failed, nothing published: ${reason}`);
     return json({ ok: false, published: false, reason }, 502);
   }
 
   const keypair = Keypair.fromSecret(guardianSecret);
-  const account = await server.getAccount(keypair.publicKey());
-  const built = new TransactionBuilder(account, {
-    fee: '100000',
-    networkPassphrase: Networks.TESTNET,
-  })
-    .addOperation(
-      new Contract(ORACLE_GUARD_ID).call(
-        'set_demo_feeds',
-        nativeToScVal(primary.price, { type: 'i128' }),
-        nativeToScVal(primary.timestamp, { type: 'u64' }),
-        nativeToScVal(secondary.price, { type: 'i128' }),
-        nativeToScVal(secondary.timestamp, { type: 'u64' })
-      )
-    )
-    .setTimeout(30)
-    .build();
+  const txHash = await sendContractCall(
+    server,
+    keypair,
+    ORACLE_GUARD_ID,
+    'set_demo_feeds',
+    nativeToScVal(primary.price, { type: 'i128' }),
+    nativeToScVal(primary.timestamp, { type: 'u64' }),
+    nativeToScVal(secondary.price, { type: 'i128' }),
+    nativeToScVal(secondary.timestamp, { type: 'u64' })
+  );
 
-  const prepared = await server.prepareTransaction(built);
-  prepared.sign(keypair);
-  const sent = await server.sendTransaction(prepared);
-  if (sent.status === 'ERROR') {
-    throw new Error(`sendTransaction failed: ${JSON.stringify(sent.errorResult)}`);
-  }
-  const result = await server.pollTransaction(sent.hash, { attempts: 15 });
-  if (result.status !== 'SUCCESS') {
-    throw new Error(`set_demo_feeds ${sent.hash} ended with status ${result.status}`);
-  }
+  // The prices are already published, so a failed harvest is only reported.
+  const harvest = await sendContractCall(server, keypair, VAULT_ID, 'harvest_yield').catch(
+    (err: unknown) => `failed: ${errorText(err)}`
+  );
 
   const summary = {
     ok: true,
     published: true,
-    txHash: sent.hash,
+    txHash,
+    harvest,
     reflector: { price7d: primary.price.toString(), timestamp: primary.timestamp.toString() },
     bitstamp: { price7d: secondary.price.toString(), timestamp: secondary.timestamp.toString() },
   };

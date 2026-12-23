@@ -120,7 +120,7 @@ fn test_healthy_live_sep40_dual_oracles_different_decimals() {
 }
 
 #[test]
-fn test_yieldblox_feb_2026_single_oracle_spike_and_recovery() {
+fn test_single_feed_spike_and_recovery() {
     let env = Env::default();
     let f = setup(&env);
     let now = f.env.ledger().timestamp();
@@ -131,7 +131,7 @@ fn test_yieldblox_feb_2026_single_oracle_spike_and_recovery() {
     assert!(healthy.is_safe);
     assert_eq!(healthy.reason_code, symbol_short!("OK"));
 
-    // Simulate Feb 2026 YieldBlox $10.8M single-venue SDEX VWAP manipulation:
+    // Simulate a false price on one feed only:
     // Primary oracle spikes to $1.85 while independent secondary stays at $1.0000
     f.env.ledger().set_timestamp(now + 10);
     let attack_ts = f.env.ledger().timestamp();

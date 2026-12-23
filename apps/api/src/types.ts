@@ -12,7 +12,7 @@ export type AccountCategory =
 
 export type DepositRail = 'native_w' | 'cctp_base' | 'cctp_eth';
 
-export type OracleAttackType = 'yieldblox_vwap' | 'depeg' | 'stale';
+export type OracleAttackType = 'price_spike' | 'depeg' | 'stale';
 
 export type CctpStage =
   | 'burn_confirmed'

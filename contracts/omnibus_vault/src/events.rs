@@ -26,16 +26,18 @@ pub struct CctpSettledEvent {
     pub shares_minted: i128,
 }
 
-/// Emitted when a direct SAC transfer to a `W...` muxed address is verified
-/// against unallocated vault surplus and credited to `muxed_id`.
+/// Emitted when a plain transfer to a `W...` address is credited to `muxed_id`. It names the
+/// transfer, so anyone can compare the credit with the original transaction.
 #[contractevent(topics = ["muxsweep", "reconciled"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DirectMuxedReconciledEvent {
     #[topic]
     pub muxed_id: u64,
-    pub operator: Address,
+    pub sender: Address,
     pub amount: i128,
     pub shares_minted: i128,
+    pub tx_hash: BytesN<32>,
+    pub event_index: u32,
 }
 
 /// Emitted when idle liquidity above the reserve buffer is swept to `yield_adapter`.
@@ -79,8 +81,7 @@ pub struct WithdrawEvent {
     pub oracle_healthy_at_exit: bool,
 }
 
-/// Emitted when a sub-account gets an authorized owner: by first deposit, by
-/// self-registration, or by admin assignment.
+/// Emitted when a sub-account gets its owner, by registration or by the first payment.
 #[contractevent(topics = ["muxsweep", "owner_set"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SubAccountOwnerUpdatedEvent {
@@ -89,7 +90,7 @@ pub struct SubAccountOwnerUpdatedEvent {
     pub owner: Address,
 }
 
-/// Emitted on admin configuration updates (pause state, oracle guard, yield adapter, etc.).
+/// Emitted on admin configuration updates (pause state, operator, sweep threshold, CCTP forwarder).
 #[contractevent(topics = ["muxsweep", "config_updated"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VaultConfigUpdatedEvent {

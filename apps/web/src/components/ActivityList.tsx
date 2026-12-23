@@ -7,7 +7,7 @@ import { TxLink } from './ui/Primitives';
 
 const FILTERS: { label: string; types: SettlementEventType[] | null }[] = [
   { label: 'All', types: null },
-  { label: 'Deposits', types: ['deposit', 'bridge', 'spawn'] },
+  { label: 'Deposits', types: ['deposit', 'claim', 'transfer', 'bridge', 'spawn'] },
   { label: 'Withdrawals', types: ['withdraw'] },
   { label: 'Yield', types: ['sweep', 'harvest', 'fund'] },
   { label: 'Safety', types: ['oracle_trip', 'oracle_reset'] },

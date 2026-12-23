@@ -517,7 +517,7 @@ fn evaluate_safety(env: &Env, asset: &Asset, mutate: bool) -> SafetyReport {
     // Evaluate all 4 invariants in diagnostic priority order:
     // 0. Non-positive price sanity guard
     // 1. Freshness / Staleness check
-    // 2. Cross-oracle divergence check (catches single-venue manipulation like Feb 2026 YieldBlox)
+    // 2. Cross-oracle divergence check (catches a false price on one feed)
     // 3. Stablecoin peg bounds check
     // 4. Stepwise jump guard
     let violation: Option<Symbol> = if primary_price <= 0 || secondary_price <= 0 {

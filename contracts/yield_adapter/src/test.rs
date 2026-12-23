@@ -14,50 +14,108 @@ pub struct MockBlendPool;
 #[contracttype]
 #[derive(Clone)]
 enum PoolKey {
-    Supplied(Address),
+    BTokens(Address),
+    BRate,
 }
 
+/// Index of the asset's reserve in the mock pool. Not 0, so a wrong lookup is noticed.
+const RESERVE_INDEX: u32 = 3;
+
+/// Keeps bTokens and rounds like Blend v2: supplying mints rounded down, withdrawing burns
+/// rounded up, and asking for more than the position pays out the whole position.
 #[contractimpl]
 impl MockBlendPool {
     pub fn submit(
         env: Env,
         from: Address,
-        _spender: Address,
+        spender: Address,
         to: Address,
         requests: Vec<Request>,
     ) -> Positions {
+        spender.require_auth();
         let pool_addr = env.current_contract_address();
         let store = env.storage().instance();
+        let rate = Self::b_rate(env.clone());
 
         for req in requests.iter() {
             let token_client = TokenClient::new(&env, &req.address);
-            let key = PoolKey::Supplied(req.address.clone());
-            let current: i128 = store.get(&key).unwrap_or(0);
+            let key = PoolKey::BTokens(from.clone());
+            let held: i128 = store.get(&key).unwrap_or(0);
 
-            if req.request_type == BLEND_REQ_SUPPLY || req.request_type == BLEND_REQ_SUPPLY_COLLATERAL
-            {
-                token_client.transfer(&from, &pool_addr, &req.amount);
-                store.set(&key, &(current + req.amount));
-            } else if req.request_type == BLEND_REQ_WITHDRAW
-                || req.request_type == BLEND_REQ_WITHDRAW_COLLATERAL
-            {
-                token_client.transfer(&pool_addr, &to, &req.amount);
-                store.set(&key, &(current - req.amount));
+            if req.request_type == BLEND_REQ_SUPPLY {
+                token_client.transfer(&spender, &pool_addr, &req.amount);
+                store.set(&key, &(held + req.amount * BLEND_RATE_SCALE / rate));
+            } else if req.request_type == BLEND_REQ_WITHDRAW {
+                let mut burn = (req.amount * BLEND_RATE_SCALE + rate - 1) / rate;
+                let mut paid = req.amount;
+                if burn > held {
+                    burn = held;
+                    paid = held * rate / BLEND_RATE_SCALE;
+                }
+                token_client.transfer(&pool_addr, &to, &paid);
+                store.set(&key, &(held - burn));
+            } else {
+                panic!("unexpected request type");
             }
         }
+        Self::get_positions(env, from)
+    }
 
+    pub fn get_positions(env: Env, address: Address) -> Positions {
+        let held: i128 = env
+            .storage()
+            .instance()
+            .get(&PoolKey::BTokens(address))
+            .unwrap_or(0);
+        let mut supply = Map::new(&env);
+        supply.set(RESERVE_INDEX, held);
         Positions {
             collateral: Map::new(&env),
             liabilities: Map::new(&env),
-            supply: Map::new(&env),
+            supply,
         }
     }
 
-    pub fn supplied(env: Env, asset: Address) -> i128 {
+    pub fn get_reserve(env: Env, asset: Address) -> Reserve {
+        Reserve {
+            asset,
+            config: ReserveConfig {
+                c_factor: 0,
+                decimals: 7,
+                enabled: true,
+                index: RESERVE_INDEX,
+                l_factor: 0,
+                max_util: 0,
+                r_base: 0,
+                r_one: 0,
+                r_three: 0,
+                r_two: 0,
+                reactivity: 0,
+                supply_cap: 0,
+                util: 0,
+            },
+            data: ReserveData {
+                b_rate: Self::b_rate(env.clone()),
+                b_supply: 0,
+                backstop_credit: 0,
+                d_rate: 0,
+                d_supply: 0,
+                ir_mod: 0,
+                last_time: 0,
+            },
+            scalar: 10_000_000,
+        }
+    }
+
+    pub fn b_rate(env: Env) -> i128 {
         env.storage()
             .instance()
-            .get(&PoolKey::Supplied(asset))
-            .unwrap_or(0)
+            .get(&PoolKey::BRate)
+            .unwrap_or(BLEND_RATE_SCALE)
+    }
+
+    pub fn set_b_rate(env: Env, rate: i128) {
+        env.storage().instance().set(&PoolKey::BRate, &rate);
     }
 }
 
@@ -274,35 +332,86 @@ fn test_apy_update_checkpoints_prior_accrual() {
 }
 
 #[test]
-fn test_live_blend_v2_pool_forwarding() {
+fn test_blend_mode_credits_only_what_the_pool_earned() {
     let env = Env::default();
     let f = setup(&env, 645);
     let start_ts = f.env.ledger().timestamp();
+    let usdc: i128 = 10_000_000;
+    let before = f.token.balance(&f.vault);
+    f.adapter.set_blend_mode(&true, &false);
 
-    // Enable live Blend v2.1 SupplyCollateral forwarding
-    f.adapter.set_blend_mode(&true, &true);
-
-    let deposit_amt: i128 = 500_000 * 10_000_000;
-    f.adapter.deposit(&f.vault, &deposit_amt);
-
-    // Funds moved all the way into the Blend pool!
+    f.adapter.deposit(&f.vault, &(500_000 * usdc));
     assert_eq!(f.token.balance(&f.adapter.address), 0);
-    assert_eq!(f.token.balance(&f.blend_pool.address), deposit_amt);
-    assert_eq!(f.blend_pool.supplied(&f.token.address), deposit_amt);
+    assert_eq!(f.token.balance(&f.blend_pool.address), 500_000 * usdc);
 
-    // Simulate Blend pool earning 1 year of yield by minting yield into the pool
+    // Time alone earns nothing: the fixed rate does not apply in Blend mode
     f.env
         .ledger()
         .set_timestamp(start_ts + SECONDS_PER_YEAR as u64);
-    let expected_yield: i128 = 32_250 * 10_000_000; // 500k * 6.45%
-    f.token_admin.mint(&f.blend_pool.address, &expected_yield);
+    assert_eq!(f.adapter.harvest(), 0);
+    let info = f.adapter.get_strategy_info();
+    assert!(info.blend_live);
+    assert_eq!((info.apy_bps, info.accrued_yield), (0, 0));
 
-    let vault_before = f.token.balance(&f.vault);
-    let withdraw_amt = deposit_amt + expected_yield;
-    f.adapter.withdraw(&f.vault, &withdraw_amt);
+    // Borrowers pay 4% interest
+    f.token_admin.mint(&f.blend_pool.address, &(20_000 * usdc));
+    f.blend_pool.set_b_rate(&(BLEND_RATE_SCALE * 104 / 100));
+    assert_eq!(f.adapter.total_managed_assets(), 520_000 * usdc);
+    assert_eq!(f.adapter.get_strategy_info().accrued_yield, 20_000 * usdc);
+    assert_eq!(f.adapter.harvest(), 20_000 * usdc);
+    assert_eq!(f.adapter.harvest(), 0);
 
-    assert_eq!(f.token.balance(&f.vault), vault_before + withdraw_amt);
+    // Partial, then full exit. The partial one is rounded against us by a single unit.
+    f.adapter.fund_yield_reserve(&f.funder, &10);
+    f.adapter.withdraw(&f.vault, &(120_000 * usdc));
+    assert_eq!(f.adapter.harvest(), 0);
+    f.adapter.withdraw(&f.vault, &(400_000 * usdc));
+    assert_eq!(f.token.balance(&f.vault), before + 20_000 * usdc);
+    assert_eq!(f.adapter.yield_reserve(), 9);
     assert_eq!(f.adapter.total_managed_assets(), 0);
+}
+
+#[test]
+fn test_blend_rounding_is_covered_by_the_reserve() {
+    let env = Env::default();
+    let f = setup(&env, 0);
+    let before = f.token.balance(&f.vault);
+    f.adapter.set_blend_mode(&true, &false);
+    // Near the live Testnet pool's rate, where one bToken is worth about 3.5 units
+    f.blend_pool.set_b_rate(&3_499_654_446_180);
+
+    let amount: i128 = 900_000_000;
+    f.adapter.deposit(&f.vault, &amount);
+    let shortfall = amount - f.adapter.total_managed_assets();
+    assert!(shortfall > 0 && shortfall < 5);
+    assert_eq!(f.adapter.harvest(), 0);
+
+    // Without a reserve, an immediate full exit cannot be paid exactly
+    assert_eq!(
+        f.adapter.try_withdraw(&f.vault, &amount),
+        Err(Ok(YieldAdapterError::InsufficientYieldReserve))
+    );
+
+    f.adapter.fund_yield_reserve(&f.funder, &100);
+    f.adapter.withdraw(&f.vault, &amount);
+    assert_eq!(f.token.balance(&f.vault), before);
+    assert_eq!(f.adapter.yield_reserve(), 100 - shortfall);
+}
+
+#[test]
+fn test_blend_loss_is_never_reported_as_yield() {
+    let env = Env::default();
+    let f = setup(&env, 645);
+    f.adapter.set_blend_mode(&true, &false);
+    f.adapter.deposit(&f.vault, &1_000_000);
+
+    f.blend_pool.set_b_rate(&(BLEND_RATE_SCALE * 9 / 10));
+    assert_eq!(f.adapter.total_managed_assets(), 900_000);
+    assert_eq!(f.adapter.harvest(), 0);
+
+    // Recovering to the old value is not yield either
+    f.blend_pool.set_b_rate(&BLEND_RATE_SCALE);
+    assert_eq!(f.adapter.harvest(), 0);
 }
 
 #[test]
@@ -466,9 +575,9 @@ fn test_blend_mode_cannot_change_while_funds_are_deployed() {
     let f = setup(&env, 645);
     f.adapter.deposit(&f.vault, &1_000);
     assert_eq!(
-        f.adapter.try_set_blend_mode(&true, &true),
+        f.adapter.try_set_blend_mode(&true, &false),
         Err(Ok(YieldAdapterError::InvalidConfig))
     );
     f.adapter.withdraw(&f.vault, &1_000);
-    f.adapter.set_blend_mode(&true, &true);
+    f.adapter.set_blend_mode(&true, &false);
 }

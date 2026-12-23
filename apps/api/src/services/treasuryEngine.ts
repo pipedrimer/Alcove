@@ -112,7 +112,7 @@ function evaluateFeeds(
 
 const HEALTHY_FEEDS = [0.9999, 1.0001, 240] as const;
 const ATTACK_FEEDS: Record<OracleAttackType, readonly [number, number, number]> = {
-  yieldblox_vwap: [1.184, 1, 30],
+  price_spike: [1.184, 1, 30],
   depeg: [0.982, 0.982, 30],
   stale: [1, 1, 7200],
 };

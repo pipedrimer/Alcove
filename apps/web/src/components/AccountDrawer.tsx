@@ -105,6 +105,7 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
     setWalletModalOpen,
     liveAccounts,
     liveTxPending,
+    liveClaim,
     liveDeposit,
     liveWithdraw,
     refreshLive,
@@ -135,7 +136,7 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
         <dt className="text-xs text-[#5C5C58]">Owner</dt>
         <dd className="mt-1 text-sm">
           {state.owner === null
-            ? 'None yet. The first depositor becomes the owner.'
+            ? 'Nobody yet'
             : isOwner
               ? 'Your wallet'
               : formatAddress(state.owner, 5, 5)}
@@ -149,7 +150,9 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
       <div className="space-y-4">
         {ownership}
         <p className="text-sm text-[#5C5C58]">
-          Connect a Testnet wallet to deposit or withdraw. A free one takes a few seconds.
+          {state.owner === null
+            ? 'Connect a Testnet wallet to claim this address. A free one takes a few seconds.'
+            : 'Connect a Testnet wallet to deposit or withdraw. A free one takes a few seconds.'}
         </p>
         <Button variant="primary" size="lg" onClick={() => setWalletModalOpen(true)}>
           Connect wallet
@@ -158,17 +161,8 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
     );
   }
 
-  if (state.owner !== null && !isOwner) {
-    return (
-      <div className="space-y-4">
-        {ownership}
-        <p className="text-sm leading-relaxed text-[#5C5C58]">
-          Another wallet owns this account, so only that wallet can withdraw from it. Create your own
-          address to try a deposit.
-        </p>
-      </div>
-    );
-  }
+  const paysOther = state.owner !== null && !isOwner;
+  const current: Action = paysOther ? 'deposit' : action;
 
   const spendable =
     wallet.xlmBalance === null
@@ -178,10 +172,10 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
   const validate = (raw: string): string | null => {
     const stroops = parseXlm(raw);
     if (stroops === null) return 'Enter an amount above 0 with up to 7 decimals.';
-    if (action === 'withdraw' && stroops > state.valueStroops) {
+    if (current === 'withdraw' && stroops > state.valueStroops) {
       return `The account holds ${stroopsToDecimal(state.valueStroops)} XLM.`;
     }
-    if (action === 'deposit' && spendable !== null && stroops > spendable) {
+    if (current === 'deposit' && spendable !== null && stroops > spendable) {
       return 'Your wallet does not have enough XLM. About 2 XLM must stay in it.';
     }
     return null;
@@ -190,28 +184,55 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
   return (
     <div className="space-y-4">
       {ownership}
-      <ActionTabs action={action} onChange={setAction} />
-      {action === 'withdraw' && state.valueStroops === 0n ? (
+      {state.owner === null && (
+        <div className="space-y-3 rounded-xl border border-[#DCDCD6] p-4">
+          <p className="text-sm font-semibold">Claim this address before you share it</p>
+          <p className="text-sm leading-relaxed text-[#5C5C58]">
+            Once your wallet is the owner, payments from anyone go to your account. Without a claim,
+            the first wallet that pays becomes the owner instead.
+          </p>
+          <Button
+            variant="primary"
+            size="lg"
+            className="w-full"
+            disabled={liveTxPending !== null}
+            onClick={() => void liveClaim(account)}
+          >
+            {liveTxPending === 'claim' ? 'Waiting for Stellar Testnet…' : 'Claim this address'}
+          </Button>
+        </div>
+      )}
+      {paysOther ? (
+        <p className="text-sm leading-relaxed text-[#5C5C58]">
+          Another wallet owns this account. You can pay into it like a customer would, but only the
+          owner can withdraw, so you will not get the money back.
+        </p>
+      ) : (
+        <ActionTabs action={action} onChange={setAction} />
+      )}
+      {current === 'withdraw' && state.valueStroops === 0n ? (
         <p className="text-sm text-[#5C5C58]">There is nothing to withdraw yet.</p>
       ) : (
         <AmountForm
-          key={action}
+          key={current}
           unit="XLM"
-          presets={action === 'deposit' ? ['5', '10', '25'] : []}
-          max={action === 'withdraw' ? stroopsToDecimal(state.valueStroops) : null}
+          presets={current === 'deposit' ? ['5', '10', '25'] : []}
+          max={current === 'withdraw' ? stroopsToDecimal(state.valueStroops) : null}
           validate={validate}
           busy={liveTxPending !== null}
           submitLabel={
             liveTxPending
               ? 'Waiting for Stellar Testnet…'
-              : action === 'deposit'
-                ? 'Deposit'
+              : current === 'deposit'
+                ? paysOther
+                  ? 'Pay this account'
+                  : 'Deposit'
                 : 'Withdraw to my wallet'
           }
           onSubmit={(raw) => {
             const stroops = parseXlm(raw);
             if (stroops === null) return false;
-            return action === 'deposit'
+            return current === 'deposit'
               ? liveDeposit(account, stroops)
               : liveWithdraw(account, stroops);
           }}
@@ -274,7 +295,7 @@ function SandboxActions({ account }: { account: SandboxAccount }) {
 }
 
 export function AccountDrawer({ muxId, onClose }: { muxId: string | null; onClose: () => void }) {
-  const { networkMode, testnetAccounts, sandbox } = useTreasury();
+  const { networkMode, testnetAccounts, liveAccounts, sandbox } = useTreasury();
   const testnet =
     networkMode === 'testnet' ? testnetAccounts.find((a) => a.muxId === muxId) : undefined;
   const simulated =
@@ -310,11 +331,18 @@ export function AccountDrawer({ muxId, onClose }: { muxId: string | null; onClos
                   <CopyChip value={account.wAddress} display="Copy address" />
                 </div>
               </div>
-              <p className="mt-4 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2.5 text-xs leading-relaxed text-[#92400E]">
-                Use the deposit form above. A plain transfer from another wallet to this address
-                reaches the vault, but it is credited to the account only after the vault admin
-                confirms it.
-              </p>
+              {liveAccounts[account.muxId]?.owner ? (
+                <p className="mt-4 text-xs leading-relaxed text-[#5C5C58]">
+                  Any Testnet wallet that accepts W... addresses can also send XLM here directly. The
+                  team&apos;s service checks for such transfers every 5 minutes and credits them.
+                  Send at least 0.01 XLM.
+                </p>
+              ) : (
+                <p className="mt-4 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2.5 text-xs leading-relaxed text-[#92400E]">
+                  Nobody owns this address yet. Do not pay it from an exchange: the exchange&apos;s
+                  wallet would become the owner of the money.
+                </p>
+              )}
             </>
           ) : (
             <p className="mt-2 text-sm leading-relaxed text-[#5C5C58]">

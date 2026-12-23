@@ -25,22 +25,22 @@ const SECONDARY_LINK =
 
 const STEPS: { title: string; text: string; view: NavViewId; link: string }[] = [
   {
-    title: 'Create an address',
-    text: 'The address is computed in your browser. No contract is deployed and no fee is paid.',
+    title: 'Give each customer an address',
+    text: 'Create one per customer or invoice and claim it with your wallet. No contract is deployed.',
     view: 'factory',
     link: 'Create one',
   },
   {
-    title: 'Deposit',
-    text: 'The first wallet that deposits owns the account. Later withdrawals need its signature.',
+    title: 'Get paid',
+    text: 'The account number is inside the address, so each payment is credited to the right customer.',
     view: 'factory',
     link: 'Open accounts',
   },
   {
-    title: 'Earn, with a safety stop',
-    text: 'Up to 90% of the balance moves to yield. A bad price stops that, but not withdrawals.',
-    view: 'oracle',
-    link: 'Try the safety stop',
+    title: 'Earn until you withdraw',
+    text: 'Money that is not kept as cash is lent to a Blend test pool. Only the account owner can withdraw.',
+    view: 'yield',
+    link: 'See the yield',
   },
 ];
 
@@ -95,12 +95,17 @@ export function OverviewView() {
       <section className="grid gap-8 lg:grid-cols-12 lg:items-center">
         <div className="lg:col-span-7">
           <h1 className="font-editorial text-[2.6rem] text-[#111111] sm:text-6xl">
-            One Stellar vault. A deposit address for every customer.
+            Know which customer paid you.
           </h1>
           <p className="mt-4 max-w-xl text-base leading-relaxed text-[#5C5C58]">
-            MuxSweep gives each customer their own <WAddressTerm /> address without deploying a
-            contract for them. Deposits share one vault and idle money earns yield. Owners can
-            withdraw even while the safety check has stopped sweeps.
+            When customers all pay one shared address, you depend on each of them adding the right
+            memo. A separate contract per customer avoids that, but you have to deploy and maintain
+            every one.
+          </p>
+          <p className="mt-3 max-w-xl text-base leading-relaxed text-[#111111]">
+            MuxSweep gives every customer their own <WAddressTerm /> address into one shared vault.
+            Each payment is credited to the right account, and the balance earns interest until you
+            withdraw it.
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <ViewLink view="factory" className={PRIMARY_LINK}>
@@ -157,7 +162,7 @@ export function OverviewView() {
               note={
                 isTestnet
                   ? strategy
-                    ? `${(strategy.apyBps / 100).toFixed(2)}% APY set by the team`
+                    ? 'Lent to a Blend test pool'
                     : pending
                   : `${SANDBOX_APY_PCT.toFixed(2)}% sample APY`
               }
@@ -302,7 +307,7 @@ export function OverviewView() {
           <h3 className="text-[15px] font-semibold">No contract per customer</h3>
           <p className="mt-1.5 text-sm leading-relaxed text-[#5C5C58]">
             Deploying a vault for each customer costs fees and storage rent. Here a customer is one
-            small record in a shared vault, written at the first deposit.
+            small record in a shared vault, written when the address is claimed or first paid.
           </p>
         </div>
         <div>
@@ -313,10 +318,11 @@ export function OverviewView() {
           </p>
         </div>
         <div>
-          <h3 className="text-[15px] font-semibold">Withdrawals stay open</h3>
+          <h3 className="text-[15px] font-semibold">Only the owner can withdraw</h3>
           <p className="mt-1.5 text-sm leading-relaxed text-[#5C5C58]">
-            In February 2026 the YieldBlox pool lost over $10 million to a manipulated price. A bad
-            price here stops money from leaving for yield, but owners can still take theirs out.
+            The team has no key that can take your money. Pausing the vault or a failed safety check
+            does not block you either. What remains is the risk of the lending pool: if it runs short
+            of cash, a withdrawal may have to wait.
           </p>
         </div>
       </section>

@@ -14,6 +14,8 @@ pub const BLEND_REQ_SUPPLY: u32 = 0;
 pub const BLEND_REQ_WITHDRAW: u32 = 1;
 pub const BLEND_REQ_SUPPLY_COLLATERAL: u32 = 2;
 pub const BLEND_REQ_WITHDRAW_COLLATERAL: u32 = 3;
+/// Fixed-point scale of a Blend v2 reserve's `b_rate`.
+pub const BLEND_RATE_SCALE: i128 = 1_000_000_000_000;
 
 const TTL_THRESHOLD: u32 = 17_280; // ~1 day of ledgers
 const TTL_BUMP: u32 = 518_400; // ~30 days of ledgers
@@ -36,6 +38,47 @@ pub struct Positions {
     pub supply: Map<u32, i128>,
 }
 
+/// Blend v2.1 reserve settings, as returned by `get_reserve`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReserveConfig {
+    pub c_factor: u32,
+    pub decimals: u32,
+    pub enabled: bool,
+    pub index: u32,
+    pub l_factor: u32,
+    pub max_util: u32,
+    pub r_base: u32,
+    pub r_one: u32,
+    pub r_three: u32,
+    pub r_two: u32,
+    pub reactivity: u32,
+    pub supply_cap: i128,
+    pub util: u32,
+}
+
+/// Blend v2.1 reserve balances. `b_rate` is what one supplied token is worth now.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReserveData {
+    pub b_rate: i128,
+    pub b_supply: i128,
+    pub backstop_credit: i128,
+    pub d_rate: i128,
+    pub d_supply: i128,
+    pub ir_mod: i128,
+    pub last_time: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Reserve {
+    pub asset: Address,
+    pub config: ReserveConfig,
+    pub data: ReserveData,
+    pub scalar: i128,
+}
+
 /// Blend Protocol v2.1 Pool cross-contract interface.
 #[contractclient(name = "BlendPoolClient")]
 pub trait BlendPool {
@@ -46,17 +89,24 @@ pub trait BlendPool {
         to: Address,
         requests: Vec<Request>,
     ) -> Positions;
+
+    fn get_positions(env: Env, address: Address) -> Positions;
+
+    fn get_reserve(env: Env, asset: Address) -> Reserve;
 }
 
 /// Strategy telemetry returned by `get_strategy_info`.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StrategyInfo {
+    /// Fixed yearly rate in reserve mode. Always 0 in Blend mode, where the pool sets the rate.
     pub apy_bps: u32,
     pub principal: i128,
     pub accrued_yield: i128,
     pub last_harvest_ts: u64,
     pub target_pool: Address,
+    /// `true` when deposits are supplied to `target_pool`.
+    pub blend_live: bool,
 }
 
 #[contracterror]
@@ -128,10 +178,9 @@ pub struct YieldAdapterContract;
 
 #[contractimpl]
 impl YieldAdapterContract {
-    /// Initialize the Blend v2.1 / DeFindex compatible yield adapter.
-    /// Defaults to deterministic Testnet Yield Strategy mode (`apy_bps`, reserve-backed)
-    /// while storing `target_pool`; call `set_blend_mode(true, ...)` to forward live
-    /// deposits/withdrawals directly into a Blend v2.1 pool via `submit`.
+    /// Initialize the yield adapter in reserve mode (fixed `apy_bps`, paid from the reserve).
+    /// Call `set_blend_mode(true, ...)` before the first deposit to supply deposits to the
+    /// Blend v2.1 `target_pool` instead. The vault and the pool can never be changed.
     pub fn initialize(
         env: Env,
         admin: Address,
@@ -293,16 +342,27 @@ impl YieldAdapterContract {
                 &env,
                 Request {
                     request_type: req_type,
-                    address: asset,
+                    address: asset.clone(),
                     amount,
                 },
             ];
+            let token_client = token::Client::new(&env, &asset);
+            let before = token_client.balance(&self_addr);
             BlendPoolClient::new(&env, &target_pool).submit(
                 &self_addr,
                 &self_addr,
-                &to,
+                &self_addr,
                 &requests,
             );
+            // Blend rounds in its own favour, so emptying the position can return a few
+            // units less than was supplied. The reserve covers that difference.
+            let received = token_client.balance(&self_addr).saturating_sub(before);
+            let missing = amount.saturating_sub(received).max(0);
+            if missing > yield_reserve {
+                return Err(YieldAdapterError::InsufficientYieldReserve);
+            }
+            store.set(&DataKey::YieldReserve, &(yield_reserve - missing));
+            token_client.transfer(&self_addr, &to, &amount);
         } else {
             store.set(&DataKey::YieldReserve, &(yield_reserve - yield_paid));
             token::Client::new(&env, &asset).transfer(&self_addr, &to, &amount);
@@ -325,10 +385,11 @@ impl YieldAdapterContract {
 
     /// Realize accrued yield and return the net yield credited by this harvest.
     ///
-    /// Only yield that can actually be paid is credited: in reserve mode, the amount is
+    /// Only yield that can actually be paid is credited. In reserve mode, the amount is
     /// capped by the funded reserve and the remainder stays pending until the reserve is
-    /// topped up. In Blend mode nothing is credited, because the pool's real earnings are
-    /// not measured yet and the fixed `apy_bps` estimate is not money the pool owes us.
+    /// topped up. In Blend mode, it is what the pool position is worth now, minus what is
+    /// already owed to the vault. If the pool lost money, nothing is credited until the
+    /// position is worth more than the debt again; the loss is not spread over accounts.
     /// Only callable with authorization from the registered `vault`.
     pub fn harvest(env: Env) -> Result<i128, YieldAdapterError> {
         require_initialized(&env)?;
@@ -348,19 +409,22 @@ impl YieldAdapterContract {
         // Yield already credited to the vault but not yet paid out is
         // `accrued_yield - unharvested`; the reserve must cover that first.
         let net_yield = if blend_live {
-            0
+            let owed = principal.saturating_add(accrued_yield);
+            let earned = blend_position_value(&env).saturating_sub(owed).max(0);
+            store.set(&DataKey::AccruedYield, &accrued_yield.saturating_add(earned));
+            earned
         } else {
-            unharvested
+            let payable = unharvested
                 .min(yield_reserve - (accrued_yield - unharvested))
-                .max(0)
+                .max(0);
+            store.set(&DataKey::UnharvestedYield, &(unharvested - payable));
+            payable
         };
-
-        store.set(&DataKey::UnharvestedYield, &(unharvested - net_yield));
         store.set(&DataKey::LastHarvestTs, &now);
 
         StrategyHarvested {
             net_yield,
-            total_managed: principal.saturating_add(accrued_yield),
+            total_managed: total_managed(&env),
             timestamp: now,
         }
         .publish(&env);
@@ -369,36 +433,36 @@ impl YieldAdapterContract {
         Ok(net_yield)
     }
 
-    /// Return live total managed assets: principal + stored accrued yield + pending yield.
+    /// Return what the strategy is worth now: the pool position in Blend mode, otherwise
+    /// principal + accrued yield + pending yield.
     pub fn total_managed_assets(env: Env) -> Result<i128, YieldAdapterError> {
         require_initialized(&env)?;
-        let store = env.storage().instance();
-        let principal: i128 = store.get(&DataKey::Principal).unwrap_or(0);
-        let accrued_yield: i128 = store.get(&DataKey::AccruedYield).unwrap_or(0);
-        let pending = compute_pending_yield(&env);
-        Ok(principal
-            .saturating_add(accrued_yield)
-            .saturating_add(pending))
+        Ok(total_managed(&env))
     }
 
-    /// Return live strategy telemetry (`apy_bps`, `principal`, `accrued_yield`, `last_harvest_ts`, `target_pool`).
+    /// Return live strategy telemetry.
     pub fn get_strategy_info(env: Env) -> Result<StrategyInfo, YieldAdapterError> {
         require_initialized(&env)?;
         let store = env.storage().instance();
-        let accrued_yield: i128 = store.get(&DataKey::AccruedYield).unwrap_or(0);
-        let pending = compute_pending_yield(&env);
+        let blend_live: bool = store.get(&DataKey::BlendLive).unwrap_or(false);
+        let principal: i128 = store.get(&DataKey::Principal).unwrap_or(0);
 
         Ok(StrategyInfo {
-            apy_bps: store.get(&DataKey::ApyBps).unwrap_or(0),
-            principal: store.get(&DataKey::Principal).unwrap_or(0),
-            accrued_yield: accrued_yield.saturating_add(pending),
+            apy_bps: if blend_live {
+                0
+            } else {
+                store.get(&DataKey::ApyBps).unwrap_or(0)
+            },
+            principal,
+            accrued_yield: total_managed(&env).saturating_sub(principal).max(0),
             last_harvest_ts: store.get(&DataKey::LastHarvestTs).unwrap_or(0),
             target_pool: store.get(&DataKey::TargetPool).unwrap(),
+            blend_live,
         })
     }
 
-    /// Fund the Testnet yield reserve with real `asset` tokens so withdrawals pay out
-    /// genuine extra Testnet USDC yield on top of deposited principal.
+    /// Add `asset` tokens to the reserve. In reserve mode it pays the fixed yield; in Blend
+    /// mode it only covers the pool's rounding. Nobody can take tokens back out of it.
     pub fn fund_yield_reserve(
         env: Env,
         from: Address,
@@ -432,7 +496,7 @@ impl YieldAdapterContract {
         Ok(())
     }
 
-    /// Return the remaining funded Testnet yield reserve balance.
+    /// Return the remaining reserve balance.
     pub fn yield_reserve(env: Env) -> Result<i128, YieldAdapterError> {
         require_initialized(&env)?;
         Ok(env
@@ -457,7 +521,7 @@ impl YieldAdapterContract {
         Ok(())
     }
 
-    /// Admin-gated toggle between deterministic Testnet reserve mode and live Blend v2.1 pool forwarding.
+    /// Admin-gated toggle between reserve mode and supplying deposits to the Blend v2.1 pool.
     /// Refused while principal is deployed: existing funds are not migrated between modes,
     /// so switching would make withdrawals look for them in the wrong place.
     pub fn set_blend_mode(
@@ -502,8 +566,36 @@ fn bump_instance(env: &Env) {
         .extend_ttl(TTL_THRESHOLD, TTL_BUMP);
 }
 
+/// What the adapter's position in the Blend pool can be redeemed for now, interest included.
+fn blend_position_value(env: &Env) -> i128 {
+    let pool: Address = env.storage().instance().get(&DataKey::TargetPool).unwrap();
+    let client = BlendPoolClient::new(env, &pool);
+    let positions = client.get_positions(&env.current_contract_address());
+    let reserve = client.get_reserve(&get_asset(env));
+    let index = reserve.config.index;
+    let b_tokens = positions.supply.get(index).unwrap_or(0)
+        + positions.collateral.get(index).unwrap_or(0);
+    b_tokens * reserve.data.b_rate / BLEND_RATE_SCALE
+}
+
+fn total_managed(env: &Env) -> i128 {
+    let store = env.storage().instance();
+    if store.get(&DataKey::BlendLive).unwrap_or(false) {
+        return blend_position_value(env);
+    }
+    let principal: i128 = store.get(&DataKey::Principal).unwrap_or(0);
+    let accrued_yield: i128 = store.get(&DataKey::AccruedYield).unwrap_or(0);
+    principal
+        .saturating_add(accrued_yield)
+        .saturating_add(compute_pending_yield(env))
+}
+
+/// Yield of the fixed-rate reserve mode since the last checkpoint. Always 0 in Blend mode.
 fn compute_pending_yield(env: &Env) -> i128 {
     let store = env.storage().instance();
+    if store.get(&DataKey::BlendLive).unwrap_or(false) {
+        return 0;
+    }
     let principal: i128 = store.get(&DataKey::Principal).unwrap_or(0);
     let apy_bps: u32 = store.get(&DataKey::ApyBps).unwrap_or(0);
     let last_ts: u64 = store.get(&DataKey::LastAccrualTs).unwrap_or(0);

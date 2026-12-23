@@ -59,10 +59,10 @@ export function MoneyFlow() {
     ? live.metrics && formatXlm(live.metrics.totalManagedXlm, 2)
     : formatCompactUsd(totalBalance(sandbox));
   const deployed = isTestnet
-    ? live.metrics && `${formatXlm(live.metrics.deployedXlm, 2)} deployed`
+    ? live.metrics && `${formatXlm(live.metrics.deployedXlm, 2)} lent`
     : `${formatCompactUsd(sandbox.deployedUsd)} deployed`;
   const apy = isTestnet
-    ? live.strategy && `${(live.strategy.apyBps / 100).toFixed(2)}% APY`
+    ? null
     : `${SANDBOX_APY_PCT.toFixed(2)}% sample APY`;
 
   return (
@@ -76,7 +76,7 @@ export function MoneyFlow() {
       <Node
         view="inspector"
         title="One shared vault"
-        text="Takes all deposits. A sweep leaves 10% liquid for withdrawals."
+        text="Takes all payments. A sweep leaves 10% as cash for withdrawals."
         value={vault || undefined}
       />
       <Arrow label={stopped ? 'stopped' : 'sweep'} blocked={stopped} />
@@ -86,7 +86,7 @@ export function MoneyFlow() {
           title={isTestnet ? 'Yield adapter' : 'Yield sleeves'}
           text={
             isTestnet
-              ? 'Pays yield from a reserve the team funded.'
+              ? "Lends to Blend's Testnet pool and collects the interest."
               : 'Sample allocation over four dollar tokens.'
           }
           value={[deployed, apy].filter(Boolean).join(' · ') || undefined}

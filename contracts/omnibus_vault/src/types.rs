@@ -1,4 +1,4 @@
-use soroban_sdk::{contracterror, contracttype, Address};
+use soroban_sdk::{contracterror, contracttype, Address, BytesN};
 
 /// Fixed-point RAY precision (1e18) used for share price calculations.
 pub const RAY: i128 = 1_000_000_000_000_000_000;
@@ -11,6 +11,12 @@ pub const INSTANCE_LIFETIME_THRESHOLD: u32 = 120_960; // ~7 days at 5s/ledger
 pub const INSTANCE_BUMP_AMOUNT: u32 = 518_400; // ~30 days
 pub const PERSISTENT_LIFETIME_THRESHOLD: u32 = 518_400; // ~30 days
 pub const PERSISTENT_BUMP_AMOUNT: u32 = 1_555_200; // ~90 days
+/// How long a credited plain transfer is remembered. Longer than any operator looks back.
+pub const CREDITED_TRANSFER_TTL: u32 = 518_400; // ~30 days
+
+/// Yield is not harvested while fewer shares than this exist. Otherwise leftover yield could
+/// make a single share so expensive that later deposits lose value to rounding.
+pub const MIN_SHARES_TO_HARVEST: i128 = 10_000_000;
 
 /// Contract error codes.
 #[contracterror]
@@ -32,6 +38,10 @@ pub enum Error {
     MathOverflow = 13,
     /// The sub-account already has an owner or already holds funds.
     SubAccountTaken = 14,
+    /// Nobody owns the sub-account yet, and this payment does not say who should.
+    SubAccountUnclaimed = 15,
+    /// This plain transfer was already credited.
+    TransferAlreadyCredited = 16,
 }
 
 /// Storage keys.
@@ -48,13 +58,19 @@ pub enum DataKey {
     VaultState,
     /// Per-sub-account accounting ledger keyed by `u64` muxed ID (Persistent storage).
     SubAccount(u64),
+    /// Marks a plain transfer, `(transaction hash, event index)`, as credited (Temporary storage).
+    CreditedTransfer(BytesN<32>, u32),
 }
 
-/// Administrative and integration configuration of the omnibus vault.
+/// Configuration of the omnibus vault. `asset`, `yield_adapter` and `oracle_guard` are set once
+/// and have no setter, so the admin cannot redirect deposits to another contract.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VaultConfig {
+    /// May pause inflows and change the settings below. Has no access to any account.
     pub admin: Address,
+    /// May credit plain transfers to the accounts they were addressed to. Nothing else.
+    pub operator: Address,
     pub asset: Address,
     pub yield_adapter: Address,
     pub oracle_guard: Address,
@@ -64,8 +80,6 @@ pub struct VaultConfig {
     /// Idle liquidity reserve buffer kept inside the vault in basis points (0..=10_000).
     /// Idle liquidity above this target reserve is swept into `yield_adapter`.
     pub sweep_threshold_bps: u32,
-    /// Configured oracle deviation tolerance in basis points (0..=10_000).
-    pub max_deviation_bps: u32,
     /// When `true`, new deposits, reconciliations, sweeps, and harvests are paused.
     /// Withdrawals ALWAYS remain open as an unconditional exit hatch.
     pub paused: bool,
@@ -115,7 +129,6 @@ pub struct VaultMetrics {
     pub total_yield_harvested: i128,
     pub active_sub_accounts_count: u32,
     pub sweep_threshold_bps: u32,
-    pub max_deviation_bps: u32,
     pub paused: bool,
     pub oracle_healthy: bool,
     pub unallocated_surplus: i128,

@@ -64,6 +64,8 @@ export interface YieldSleeve {
 
 export type SettlementEventType =
   | 'deposit'
+  | 'claim'
+  | 'transfer'
   | 'withdraw'
   | 'fund'
   | 'spawn'

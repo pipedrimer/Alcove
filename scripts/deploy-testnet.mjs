@@ -17,7 +17,8 @@
  *       - Set healthy SEP-40 demo feeds on `oracle_guard`
  *       - Deposit into `omnibus_vault` via CAP-0084 `W...` MuxedAddress (the depositor
  *         becomes the account owner; the vault auto-sweeps 90% into `yield_adapter`)
- *       - Fund the yield reserve and harvest
+ *       - Claim an invoice account, pay it with a plain transfer, credit that transfer
+ *       - Harvest the interest earned in the Blend pool
  *       - Feed diverging prices so `oracle_guard.check_safety` trips by itself
  *       - Withdraw while tripped, signed by the depositor, then restore & reset the guard
  *  6. Writes all Contract IDs, WASM hashes, CAP-0084 `W...` muxed demo address,
@@ -58,6 +59,9 @@ const CCTP_FORWARDER_CONTRACT = 'CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5
 const BLEND_TESTNET_V2_POOL = 'CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF';
 const REFLECTOR_EXTERNAL_ORACLE = 'CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63';
 const REFLECTOR_STELLAR_DEX_ORACLE = 'CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQXOQHRGHK4D6HLP';
+
+/** Account used to show the invoice flow: claimed first, then paid by someone else. */
+const INVOICE_ACCOUNT_ID = '2001';
 
 // ============================================================================
 // Pure-Node SEP-23 / CAP-0084 StrKey & Ed25519 Keypair Utilities
@@ -565,6 +569,28 @@ function saveDeployments(data) {
 // ============================================================================
 // Main Orchestrator
 // ============================================================================
+/** The symbol `transfer` as base64 XDR, the form in which RPC filters event topics. */
+const TRANSFER_TOPIC = 'AAAADwAAAAh0cmFuc2Zlcg==';
+
+/** Index of a transaction's transfer event, numbered as in the RPC event ID (like the operator does). */
+async function findTransferEventIndex(tx, tokenContract) {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const res = await rpcCall('getEvents', {
+      startLedger: tx.ledger,
+      endLedger: tx.ledger + 1,
+      // Only transfers: the same transaction also has fee events from the XLM contract.
+      filters: [
+        { type: 'contract', contractIds: [tokenContract], topics: [[TRANSFER_TOPIC, '*', '*', '*']] },
+      ],
+      pagination: { limit: 1000 },
+    }).catch(() => null);
+    const event = res?.events?.find((e) => e.txHash === tx.txHash);
+    if (event) return Number(event.id.split('-')[1]);
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  throw new Error(`No transfer event found for ${tx.txHash}`);
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
 
@@ -794,10 +820,10 @@ async function main() {
       '--target_pool',
       BLEND_TESTNET_V2_POOL,
       '--apy_bps',
-      '720',
+      '0',
     ],
     signer: deployer,
-    label: 'Initialize YieldAdapter (7.20% APY, Blend TestnetV2 target pool)',
+    label: 'Initialize YieldAdapter (Blend TestnetV2 pool)',
   });
   recordTx(transactions, {
     step: 'init_yield_adapter',
@@ -809,13 +835,33 @@ async function main() {
     result: initYield.stdout,
   });
 
-  // 6d. omnibus_vault.initialize(admin, asset, yield_adapter, oracle_guard, sweep_threshold_bps, max_deviation_bps)
+  // 6d. Supply deposits to the Blend pool. Plain supply (not collateral), because the adapter never borrows.
+  const blendMode = await invokeContract(cli.bin, {
+    contractId: yieldDeploy.contractId,
+    fn: 'set_blend_mode',
+    fnArgs: ['--enabled', 'true', '--use_supply_collateral', 'false'],
+    signer: deployer,
+    label: 'Connect YieldAdapter to the Blend TestnetV2 pool',
+  });
+  recordTx(transactions, {
+    step: 'enable_blend',
+    label: 'Connect YieldAdapter to the Blend TestnetV2 pool',
+    contract: 'yieldAdapter',
+    fn: 'set_blend_mode',
+    txHash: blendMode.txHash,
+    ledger: blendMode.ledger,
+    result: blendMode.stdout,
+  });
+
+  // 6e. omnibus_vault.initialize(admin, operator, asset, yield_adapter, oracle_guard, sweep_threshold_bps)
   const initVault = await invokeContract(cli.bin, {
     contractId: vaultDeploy.contractId,
     fn: 'initialize',
     fnArgs: [
       '--admin',
       deployer.publicKey,
+      '--operator',
+      guardian.publicKey,
       '--asset',
       opts.asset,
       '--yield_adapter',
@@ -824,8 +870,6 @@ async function main() {
       oracleDeploy.contractId,
       '--sweep_threshold_bps',
       '1000',
-      '--max_deviation_bps',
-      '50',
     ],
     signer: deployer,
     label: 'Initialize OmnibusVault (CAP-0084 institutional vault)',
@@ -842,7 +886,26 @@ async function main() {
 
   // 7. Execute real live Testnet verification transactions
   if (!opts.skipDemoTxs) {
-    // 7a. Deposit 100 tokens (1_000_000_000 stroops = 100 XLM) via real CAP-0084 W... MuxedAddress
+    // 7a. Blend rounds in its own favour by a few units, so a small reserve covers that
+    const fundRes = await invokeContract(cli.bin, {
+      contractId: yieldDeploy.contractId,
+      fn: 'fund_yield_reserve',
+      fnArgs: ['--from', deployer.publicKey, '--amount', '10000000'],
+      signer: deployer,
+      label: 'Fund the 1 XLM rounding reserve',
+    });
+    recordTx(transactions, {
+      step: 'fund_yield_reserve',
+      label: 'Fund the reserve that covers Blend rounding',
+      contract: 'yieldAdapter',
+      fn: 'fund_yield_reserve',
+      txHash: fundRes.txHash,
+      ledger: fundRes.ledger,
+      amountXlm: 1,
+      result: fundRes.stdout,
+    });
+
+    // 7b. Deposit 100 tokens (1_000_000_000 stroops = 100 XLM) via real CAP-0084 W... MuxedAddress
     // The depositor becomes the owner of the sub-account; no admin call is involved.
     // Falls back to deposit_for_id only if Testnet RPC/protocol rejects W... XDR encoding
     const depositAmount = '1000000000';
@@ -901,34 +964,78 @@ async function main() {
       });
     }
 
-    // 7b. Fund the reserve that pays Testnet yield, then harvest into the share index
-    const fundRes = await invokeContract(cli.bin, {
-      contractId: yieldDeploy.contractId,
-      fn: 'fund_yield_reserve',
-      fnArgs: ['--from', deployer.publicKey, '--amount', '500000000'],
-      signer: deployer,
-      label: 'Fund YieldAdapter reserve with 50 XLM',
+    // 7c. Invoice flow: a business claims an account, then someone else pays it with a plain
+    //     token transfer to the W... address, which the operator credits.
+    const invoiceAddress = encodeMuxedContractAddress(vaultDeploy.contractId, INVOICE_ACCOUNT_ID);
+    const claimRes = await invokeContract(cli.bin, {
+      contractId: vaultDeploy.contractId,
+      fn: 'register_sub_account',
+      fnArgs: ['--owner', depositor.publicKey, '--muxed_id', INVOICE_ACCOUNT_ID],
+      signer: depositor,
+      label: `Business claims invoice account #${INVOICE_ACCOUNT_ID}`,
     });
     recordTx(transactions, {
-      step: 'fund_yield_reserve',
-      label: 'Fund the YieldAdapter reserve that pays Testnet yield',
-      contract: 'yieldAdapter',
-      fn: 'fund_yield_reserve',
-      txHash: fundRes.txHash,
-      ledger: fundRes.ledger,
-      amountXlm: 50,
-      result: fundRes.stdout,
+      step: 'claim_account',
+      label: `Business claims invoice account #${INVOICE_ACCOUNT_ID} before anyone pays`,
+      contract: 'omnibusVault',
+      fn: 'register_sub_account',
+      txHash: claimRes.txHash,
+      ledger: claimRes.ledger,
+      result: claimRes.stdout,
     });
 
+    const payRes = await invokeContract(cli.bin, {
+      contractId: opts.asset,
+      fn: 'transfer',
+      fnArgs: ['--from', deployer.publicKey, '--to', invoiceAddress, '--amount', '200000000'],
+      signer: deployer,
+      label: 'Payer sends 20 XLM to the invoice W... address with a plain transfer',
+    });
+    recordTx(transactions, {
+      step: 'plain_transfer',
+      label: `Payer sends 20 XLM to the W... address of #${INVOICE_ACCOUNT_ID} with a plain transfer`,
+      contract: 'xlmSac',
+      fn: 'transfer',
+      txHash: payRes.txHash,
+      ledger: payRes.ledger,
+      amountXlm: 20,
+      result: payRes.stdout,
+    });
+
+    const creditRes = await invokeContract(cli.bin, {
+      contractId: vaultDeploy.contractId,
+      fn: 'credit_transfer',
+      fnArgs: [
+        '--muxed_id', INVOICE_ACCOUNT_ID,
+        '--sender', deployer.publicKey,
+        '--amount', '200000000',
+        '--tx_hash', payRes.txHash,
+        '--event_index', String(await findTransferEventIndex(payRes, opts.asset)),
+      ],
+      signer: guardian,
+      label: 'Operator credits the plain transfer',
+    });
+    recordTx(transactions, {
+      step: 'credit_transfer',
+      label: `Operator credits the plain transfer to #${INVOICE_ACCOUNT_ID}`,
+      contract: 'omnibusVault',
+      fn: 'credit_transfer',
+      txHash: creditRes.txHash,
+      ledger: creditRes.ledger,
+      amountXlm: 20,
+      result: creditRes.stdout,
+    });
+
+    // 7d. Harvest what the Blend position really earned
     const harvestRes = await invokeContract(cli.bin, {
       contractId: vaultDeploy.contractId,
       fn: 'harvest_yield',
       signer: deployer,
-      label: 'Harvest accrued yield into the global share index',
+      label: 'Harvest the interest earned in Blend into the share price',
     });
     recordTx(transactions, {
       step: 'harvest_yield',
-      label: 'Harvest accrued yield into the global share index',
+      label: 'Harvest the interest earned in Blend into the share price',
       contract: 'omnibusVault',
       fn: 'harvest_yield',
       txHash: harvestRes.txHash,
@@ -937,7 +1044,7 @@ async function main() {
       result: harvestRes.stdout,
     });
 
-    // 7c. Feed diverging prices and let check_safety() trip the breaker by itself
+    // 7e. Feed diverging prices and let check_safety() trip the breaker by itself
     const attackSec = String(Math.floor(Date.now() / 1000));
     const attackFeeds = await invokeContract(cli.bin, {
       contractId: oracleDeploy.contractId,
@@ -979,7 +1086,7 @@ async function main() {
       result: tripRes.stdout,
     });
 
-    // 7d. Prove unconditional exit hatch: withdraw 25 XLM WHILE circuit breaker is tripped!
+    // 7f. The owner withdraws 25 XLM while the breaker is tripped
     const withdrawRes = await invokeContract(cli.bin, {
       contractId: vaultDeploy.contractId,
       fn: 'withdraw',
@@ -1007,7 +1114,7 @@ async function main() {
       result: withdrawRes.stdout,
     });
 
-    // 7e. Restore healthy feeds, then reset the breaker
+    // 7g. Restore healthy feeds, then reset the breaker
     const healthySec = String(Math.floor(Date.now() / 1000));
     await invokeContract(cli.bin, {
       contractId: oracleDeploy.contractId,
@@ -1078,6 +1185,7 @@ async function main() {
     baseContractId: vaultDeploy.contractId,
     muxedAddress,
   };
+  deployments.blendMode = true;
   deployments.transactions = transactions;
 
   saveDeployments(deployments);

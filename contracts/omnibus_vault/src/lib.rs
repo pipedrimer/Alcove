@@ -14,11 +14,13 @@
 //! - **Circle CCTP Settlement Hook (`on_cctp_receive`)**:
 //!   Credits cross-chain bridged USDC directly to `sub_account[muxed_id]` and
 //!   sweeps into yield when `oracle_guard` reports healthy.
-//! - **Surplus-Verified Direct `W...` Reconciliation (`reconcile_direct_muxed`)**:
-//!   Allows attributing direct SAC transfers sent to `W...` strictly against
-//!   verified unallocated token surplus (`contract_balance - expected_idle`),
-//!   eliminating any fake-credit or inflation exploit.
-//! - **YieldBlox-Style Oracle Circuit Breaker with Unconditional Exit Hatch**:
+//! - **Plain `W...` transfers (`credit_transfer`)**:
+//!   An operator credits tokens that were sent without calling the vault. Each transfer
+//!   counts once, and never for more than the tokens that really arrived.
+//! - **No admin access to accounts**:
+//!   Only an account's owner can withdraw, owners cannot be reassigned, and the asset,
+//!   yield adapter and oracle guard cannot be replaced.
+//! - **Oracle Circuit Breaker with Unconditional Exit Hatch**:
 //!   If `oracle_guard.check_safety(&asset)` returns `false`, `sweep_to_yield`
 //!   halts with `Error::OracleCircuitBreakerTripped` and auto-sweeps keep funds
 //!   safely in the vault's idle buffer, while `withdraw` ALWAYS remains open.
@@ -48,7 +50,7 @@ use crate::{
     types::{
         DataKey, Error, SubAccount, VaultConfig, VaultMetrics, VaultState, BPS_DENOMINATOR,
         INSTANCE_BUMP_AMOUNT, INSTANCE_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT,
-        PERSISTENT_LIFETIME_THRESHOLD, RAY,
+        PERSISTENT_LIFETIME_THRESHOLD, RAY, CREDITED_TRANSFER_TTL, MIN_SHARES_TO_HARVEST,
     },
 };
 
@@ -61,25 +63,21 @@ impl OmnibusVault {
     // Initialization
     // =========================================================================
 
-    /// Initializes the `OmnibusVault` with admin, underlying asset (e.g., USDC SAC),
-    /// pluggable `yield_adapter`, `oracle_guard` circuit breaker, idle reserve threshold
-    /// (`sweep_threshold_bps`), and configured oracle deviation limit (`max_deviation_bps`).
-    #[allow(clippy::too_many_arguments)]
+    /// Sets the admin, the operator, the underlying asset, the yield adapter, the oracle guard
+    /// and the share of assets kept liquid (`sweep_threshold_bps`). Can be called once.
     pub fn initialize(
         env: Env,
         admin: Address,
+        operator: Address,
         asset: Address,
         yield_adapter: Address,
         oracle_guard: Address,
         sweep_threshold_bps: u32,
-        max_deviation_bps: u32,
     ) -> Result<(), Error> {
         if env.storage().instance().has(&DataKey::Config) {
             return Err(Error::AlreadyInitialized);
         }
-        if sweep_threshold_bps as i128 > BPS_DENOMINATOR
-            || max_deviation_bps as i128 > BPS_DENOMINATOR
-        {
+        if sweep_threshold_bps as i128 > BPS_DENOMINATOR {
             return Err(Error::InvalidConfig);
         }
 
@@ -87,12 +85,12 @@ impl OmnibusVault {
 
         let config = VaultConfig {
             admin,
+            operator,
             asset,
             yield_adapter,
             oracle_guard,
             cctp_forwarder: None,
             sweep_threshold_bps,
-            max_deviation_bps,
             paused: false,
         };
 
@@ -120,11 +118,12 @@ impl OmnibusVault {
     /// sub-account encoded in the CAP-0084 `MuxedAddress` (`W...`).
     ///
     /// - Verifies `to.address() == env.current_contract_address()`.
-    /// - Extracts `muxed_id = to.id().unwrap_or(0)` (so plain `C...` routes to ID `0`).
+    /// - Extracts the account ID. A plain `C...` address or ID `0` names no account and is
+    ///   refused, because nobody could ever withdraw from it.
+    /// - Harvests pending yield first, so a new deposit gets no share of earlier yield.
     /// - Mints pro-rata vault shares under `DataKey::SubAccount(muxed_id)`.
-    /// - Makes `from` the withdrawal owner if the account is empty and unowned
-    ///   (never for the shared ID `0`). See `register_sub_account` to claim an ID
-    ///   before anyone else pays into it.
+    /// - Makes `from` the owner if the account has none. See `register_sub_account` to
+    ///   claim an ID before someone else pays into it.
     /// - Emits `DepositMuxedEvent`.
     /// - Automatically sweeps excess idle liquidity to `yield_adapter` when
     ///   `oracle_guard.check_safety(&asset)` is healthy; otherwise safely retains
@@ -153,7 +152,7 @@ impl OmnibusVault {
         token_client.transfer(&from, &env.current_contract_address(), &amount);
 
         let (shares_minted, share_price_ray) =
-            credit_sub_account(&env, muxed_id, amount, Some(&from))?;
+            credit_sub_account(&env, &config, muxed_id, amount, Some(&from))?;
 
         DepositMuxedEvent {
             muxed_id,
@@ -192,7 +191,7 @@ impl OmnibusVault {
         token_client.transfer(&from, &env.current_contract_address(), &amount);
 
         let (shares_minted, share_price_ray) =
-            credit_sub_account(&env, muxed_id, amount, Some(&from))?;
+            credit_sub_account(&env, &config, muxed_id, amount, Some(&from))?;
 
         DepositMuxedEvent {
             muxed_id,
@@ -241,9 +240,9 @@ impl OmnibusVault {
         let token_client = token::Client::new(&env, &config.asset);
         token_client.transfer(&relayer, &env.current_contract_address(), &amount);
 
-        // The relayer is not the beneficiary, so it never becomes the owner.
+        // The relayer is not the beneficiary, so the account must already have an owner.
         let (shares_minted, _share_price_ray) =
-            credit_sub_account(&env, muxed_id, amount, None)?;
+            credit_sub_account(&env, &config, muxed_id, amount, None)?;
 
         CctpSettledEvent {
             source_domain,
@@ -261,24 +260,24 @@ impl OmnibusVault {
         Ok(shares_minted)
     }
 
-    /// Reconciles direct Stellar Asset Contract (SAC) transfers sent directly to
-    /// a `W...` muxed vault address (without invoking `deposit_muxed`).
+    /// Credits a plain token transfer that was sent to a `W...` address of this vault without
+    /// calling the vault. Token contracts do not notify the receiver, so an off-chain operator
+    /// has to report the transfer.
     ///
-    /// **Exploit Prevention**: Strictly verifies that `amount <= unallocated_surplus`,
-    /// where:
-    /// ```text
-    /// expected_idle       = total_managed_assets - deployed_principal
-    /// unallocated_surplus = contract_token_balance - expected_idle
-    /// ```
-    /// Any attempt to credit more than the verified on-chain surplus fails with
-    /// `Error::InsufficientUnallocatedSurplus`.
-    pub fn reconcile_direct_muxed(
+    /// The contract limits what the operator can do: `(tx_hash, event_index)` is accepted once,
+    /// and the total credited can never exceed the tokens that arrived. It cannot verify the
+    /// account or sender itself, so those are published in the event for anyone to compare.
+    /// `sender` becomes the owner if the account has none.
+    pub fn credit_transfer(
         env: Env,
-        operator: Address,
         muxed_id: u64,
+        sender: Address,
         amount: i128,
+        tx_hash: BytesN<32>,
+        event_index: u32,
     ) -> Result<i128, Error> {
         let config = load_config(&env)?;
+        config.operator.require_auth();
         if config.paused {
             return Err(Error::VaultPaused);
         }
@@ -286,25 +285,28 @@ impl OmnibusVault {
             return Err(Error::InvalidAmount);
         }
 
-        operator.require_auth();
-        if operator != config.admin {
-            return Err(Error::Unauthorized);
+        let key = DataKey::CreditedTransfer(tx_hash.clone(), event_index);
+        if env.storage().temporary().has(&key) {
+            return Err(Error::TransferAlreadyCredited);
         }
-
-        let state = load_state(&env)?;
-        let surplus = compute_unallocated_surplus(&env, &config, &state)?;
-        if amount > surplus {
+        if amount > compute_unallocated_surplus(&env, &config, &load_state(&env)?)? {
             return Err(Error::InsufficientUnallocatedSurplus);
         }
+        env.storage().temporary().set(&key, &true);
+        env.storage()
+            .temporary()
+            .extend_ttl(&key, CREDITED_TRANSFER_TTL, CREDITED_TRANSFER_TTL);
 
         let (shares_minted, _share_price_ray) =
-            credit_sub_account(&env, muxed_id, amount, None)?;
+            credit_sub_account(&env, &config, muxed_id, amount, Some(&sender))?;
 
         DirectMuxedReconciledEvent {
             muxed_id,
-            operator,
+            sender,
             amount,
             shares_minted,
+            tx_hash,
+            event_index,
         }
         .publish(&env);
 
@@ -312,6 +314,13 @@ impl OmnibusVault {
         bump_instance(&env);
 
         Ok(shares_minted)
+    }
+
+    /// Whether a plain transfer was already credited (remembered for about 30 days).
+    pub fn is_transfer_credited(env: Env, tx_hash: BytesN<32>, event_index: u32) -> bool {
+        env.storage()
+            .temporary()
+            .has(&DataKey::CreditedTransfer(tx_hash, event_index))
     }
 
     // =========================================================================
@@ -355,50 +364,7 @@ impl OmnibusVault {
             return Err(Error::VaultPaused);
         }
 
-        let vault = env.current_contract_address();
-        let token_client = token::Client::new(&env, &config.asset);
-        let yield_client = YieldAdapterClient::new(&env, &config.yield_adapter);
-
-        let bal_before = token_client.balance(&vault);
-        let harvested = yield_client.harvest();
-        if harvested < 0 {
-            return Err(Error::InvalidAmount);
-        }
-        let bal_after = token_client.balance(&vault);
-        let tokens_returned_to_vault = bal_after.saturating_sub(bal_before);
-
-        // Compounded portion stays inside `yield_adapter` (tracked in `deployed_principal`),
-        // keeping `expected_idle = total_managed_assets - deployed_principal` exact!
-        let compounded_in_adapter = harvested.saturating_sub(tokens_returned_to_vault);
-
-        let mut state = load_state(&env)?;
-        if harvested > 0 {
-            state.total_managed_assets = state
-                .total_managed_assets
-                .checked_add(harvested)
-                .ok_or(Error::MathOverflow)?;
-            state.deployed_principal = state
-                .deployed_principal
-                .checked_add(compounded_in_adapter)
-                .ok_or(Error::MathOverflow)?;
-            state.total_yield_harvested = state
-                .total_yield_harvested
-                .checked_add(harvested)
-                .ok_or(Error::MathOverflow)?;
-        }
-        state.last_harvest_ts = env.ledger().timestamp();
-        save_state(&env, &state);
-
-        let share_price_ray =
-            compute_share_price_ray(state.total_shares, state.total_managed_assets)?;
-
-        YieldHarvestedEvent {
-            yield_amount: harvested,
-            total_managed_assets: state.total_managed_assets,
-            share_price_ray,
-        }
-        .publish(&env);
-
+        let harvested = harvest(&env, &config)?;
         bump_instance(&env);
         Ok(harvested)
     }
@@ -407,8 +373,9 @@ impl OmnibusVault {
     // Unconditional Withdrawal Exit Hatch
     // =========================================================================
 
-    /// Withdraws `amount` (principal + accrued yield) from `sub_account[muxed_id]`
-    /// to `recipient`, burning pro-rata vault shares.
+    /// Withdraws `amount` (principal + harvested yield) from `sub_account[muxed_id]`
+    /// to `recipient`, burning pro-rata vault shares. `owner_auth` must be the account's
+    /// owner; the admin has no access. Yield not harvested yet stays in the vault.
     ///
     /// **CRITICAL SAFETY INVARIANT**:
     /// Withdrawals ALWAYS remain open — even when the Oracle Circuit Breaker is
@@ -429,11 +396,7 @@ impl OmnibusVault {
         owner_auth.require_auth();
 
         let mut sub = load_sub_account(&env, muxed_id);
-        let is_authorized = match &sub.owner {
-            Some(owner) => &owner_auth == owner || owner_auth == config.admin,
-            None => owner_auth == config.admin,
-        };
-        if !is_authorized {
+        if sub.owner.as_ref() != Some(&owner_auth) {
             return Err(Error::Unauthorized);
         }
 
@@ -515,9 +478,9 @@ impl OmnibusVault {
     // Sub-Account Ownership & Admin / Emergency Controls
     // =========================================================================
 
-    /// Claims an unused `muxed_id` for `owner`, so that only `owner` (or the admin) can
-    /// withdraw whatever is later paid into it by anyone. Permissionless, but refused if
-    /// the account already has an owner or holds funds. ID `0` is shared and unclaimable.
+    /// Claims an unused `muxed_id` for `owner`, so that only `owner` can withdraw whatever
+    /// anyone later pays into it. Permissionless, but refused if the account already has an
+    /// owner. Ownership is permanent. ID `0` cannot be claimed.
     pub fn register_sub_account(env: Env, owner: Address, muxed_id: u64) -> Result<(), Error> {
         load_config(&env)?;
         owner.require_auth();
@@ -526,35 +489,11 @@ impl OmnibusVault {
         }
 
         let mut sub = load_sub_account(&env, muxed_id);
-        if sub.owner.is_some() || sub.shares > 0 {
+        if sub.owner.is_some() {
             return Err(Error::SubAccountTaken);
         }
 
         let now = env.ledger().timestamp();
-        if sub.created_ts == 0 {
-            sub.created_ts = now;
-        }
-        sub.owner = Some(owner.clone());
-        sub.last_activity_ts = now;
-        save_sub_account(&env, &sub);
-
-        SubAccountOwnerUpdatedEvent { muxed_id, owner }.publish(&env);
-        bump_instance(&env);
-        Ok(())
-    }
-
-    /// Assigns or updates the authorized withdrawal owner for `muxed_id`.
-    /// Only callable by vault `admin`. Can pre-register an owner before deposits arrive.
-    pub fn set_sub_account_owner(
-        env: Env,
-        muxed_id: u64,
-        owner: Address,
-    ) -> Result<(), Error> {
-        let config = load_config(&env)?;
-        config.admin.require_auth();
-
-        let now = env.ledger().timestamp();
-        let mut sub = load_sub_account(&env, muxed_id);
         if sub.created_ts == 0 {
             sub.created_ts = now;
         }
@@ -586,34 +525,16 @@ impl OmnibusVault {
         Ok(())
     }
 
-    /// Replaces the `oracle_guard` contract address. Admin only.
-    pub fn update_oracle_guard(env: Env, new_oracle_guard: Address) -> Result<(), Error> {
+    /// Replaces the operator that credits plain transfers. Admin only.
+    pub fn set_operator(env: Env, operator: Address) -> Result<(), Error> {
         let mut config = load_config(&env)?;
         config.admin.require_auth();
 
-        config.oracle_guard = new_oracle_guard;
+        config.operator = operator;
         env.storage().instance().set(&DataKey::Config, &config);
 
         VaultConfigUpdatedEvent {
-            field: symbol_short!("oracle"),
-            admin: config.admin,
-        }
-        .publish(&env);
-
-        bump_instance(&env);
-        Ok(())
-    }
-
-    /// Replaces the `yield_adapter` contract address. Admin only.
-    pub fn update_yield_adapter(env: Env, new_yield_adapter: Address) -> Result<(), Error> {
-        let mut config = load_config(&env)?;
-        config.admin.require_auth();
-
-        config.yield_adapter = new_yield_adapter;
-        env.storage().instance().set(&DataKey::Config, &config);
-
-        VaultConfigUpdatedEvent {
-            field: symbol_short!("adapter"),
+            field: symbol_short!("operator"),
             admin: config.admin,
         }
         .publish(&env);
@@ -711,7 +632,6 @@ impl OmnibusVault {
             total_yield_harvested: state.total_yield_harvested,
             active_sub_accounts_count: state.active_sub_accounts_count,
             sweep_threshold_bps: config.sweep_threshold_bps,
-            max_deviation_bps: config.max_deviation_bps,
             paused: config.paused,
             oracle_healthy,
             unallocated_surplus,
@@ -788,18 +708,70 @@ fn oracle_is_healthy(env: &Env, config: &VaultConfig) -> bool {
     )
 }
 
+/// Moves yield the adapter has earned into the share price and returns it.
+fn harvest(env: &Env, config: &VaultConfig) -> Result<i128, Error> {
+    let mut state = load_state(env)?;
+    if state.total_shares < MIN_SHARES_TO_HARVEST {
+        return Ok(0);
+    }
+
+    let vault = env.current_contract_address();
+    let token_client = token::Client::new(env, &config.asset);
+    let bal_before = token_client.balance(&vault);
+    let harvested = YieldAdapterClient::new(env, &config.yield_adapter).harvest();
+    if harvested < 0 {
+        return Err(Error::InvalidAmount);
+    }
+    let tokens_returned_to_vault = token_client.balance(&vault).saturating_sub(bal_before);
+
+    // The part that stays inside `yield_adapter` is tracked in `deployed_principal`, which
+    // keeps `expected_idle = total_managed_assets - deployed_principal` exact.
+    let compounded_in_adapter = harvested.saturating_sub(tokens_returned_to_vault);
+
+    if harvested > 0 {
+        state.total_managed_assets = state
+            .total_managed_assets
+            .checked_add(harvested)
+            .ok_or(Error::MathOverflow)?;
+        state.deployed_principal = state
+            .deployed_principal
+            .checked_add(compounded_in_adapter)
+            .ok_or(Error::MathOverflow)?;
+        state.total_yield_harvested = state
+            .total_yield_harvested
+            .checked_add(harvested)
+            .ok_or(Error::MathOverflow)?;
+    }
+    state.last_harvest_ts = env.ledger().timestamp();
+    save_state(env, &state);
+
+    YieldHarvestedEvent {
+        yield_amount: harvested,
+        total_managed_assets: state.total_managed_assets,
+        share_price_ray: compute_share_price_ray(state.total_shares, state.total_managed_assets)?,
+    }
+    .publish(env);
+    Ok(harvested)
+}
+
 /// Credits `amount` of assets to `sub_account[muxed_id]`, minting pro-rata shares
 /// and updating global vault state. Returns `(shares_minted, share_price_ray)`.
 ///
-/// `depositor` becomes the owner only if the account has no owner AND no shares.
-/// The shares check matters: without it, a dust deposit could seize an unowned
-/// account already funded through CCTP or reconciliation.
+/// Pending yield is harvested first, so the new shares are priced after it. `payer` becomes
+/// the owner if the account has none. No account can hold funds without an owner, because
+/// nobody, not even the admin, could withdraw them.
 fn credit_sub_account(
     env: &Env,
+    config: &VaultConfig,
     muxed_id: u64,
     amount: i128,
-    depositor: Option<&Address>,
+    payer: Option<&Address>,
 ) -> Result<(i128, i128), Error> {
+    if muxed_id == 0 {
+        return Err(Error::InvalidMuxedTarget);
+    }
+    harvest(env, config)?;
+
     let mut state = load_state(env)?;
     let shares_minted =
         assets_to_shares_floor(amount, state.total_shares, state.total_managed_assets)?;
@@ -813,15 +785,10 @@ fn credit_sub_account(
     if sub.created_ts == 0 {
         sub.created_ts = now;
     }
-    if let Some(owner) = depositor {
-        if was_inactive && sub.owner.is_none() && muxed_id != 0 {
-            sub.owner = Some(owner.clone());
-            SubAccountOwnerUpdatedEvent {
-                muxed_id,
-                owner: owner.clone(),
-            }
-            .publish(env);
-        }
+    if sub.owner.is_none() {
+        let owner = payer.ok_or(Error::SubAccountUnclaimed)?.clone();
+        sub.owner = Some(owner.clone());
+        SubAccountOwnerUpdatedEvent { muxed_id, owner }.publish(env);
     }
     sub.shares = sub
         .shares

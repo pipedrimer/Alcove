@@ -16,12 +16,12 @@ muxsweep/
 │   └── deployments.json               # Contract IDs, WASM hashes, recorded transactions; read by the web app, API and keeper
 ├── scripts/
 │   ├── demo.ps1 / demo.sh             # Start API (:4001) and web (:5173)
-│   ├── verify-testnet.mjs             # On-chain verifier, 25 checks, no keys or npm packages
+│   ├── verify-testnet.mjs             # On-chain verifier, 26 checks, no keys or npm packages
 │   └── deploy-testnet.mjs             # Fund, deploy, initialize, record the proof transactions
 ├── contracts/
 │   ├── omnibus_vault/src/             # lib.rs, types.rs, events.rs, interfaces.rs, math.rs, test.rs
 │   ├── oracle_guard/src/              # lib.rs, test.rs: two-price safety check
-│   └── yield_adapter/src/             # lib.rs, test.rs: reserve-paid yield; Blend calls, switched off
+│   └── yield_adapter/src/             # lib.rs, test.rs: lends to a Blend v2 pool; fixed-rate mode for tests
 └── apps/
     ├── api/                           # Simulated Express + SSE API (port 4001); the web app does not use it
     │   ├── scripts/verify-api.ts      # Address, hookData, HTTP and SSE checks
@@ -33,8 +33,11 @@ muxsweep/
     │           ├── cctpService.ts     # Simulated Circle CCTP transfer and hookData
     │           └── treasuryEngine.ts  # Simulated accounts, sweeps, harvests and safety check
     └── web/                           # React 19 + Vite + Tailwind v4 (port 5173), reads Testnet directly
-        ├── netlify/functions/
-        │   └── oracle-keeper.mts      # Copies Reflector and Bitstamp USDC prices into OracleGuard every 30 min
+        ├── netlify/
+        │   ├── lib/stellar.mts        # Read and send helpers for the functions
+        │   └── functions/
+        │       ├── oracle-keeper.mts  # Every 30 min: USDC prices into OracleGuard, then harvest
+        │       └── credit-transfers.mts # Every 5 min: credits plain transfers as the vault operator
         └── src/
             ├── components/            # Layout, AccountDrawer, ActivityList, MoneyFlow, ui/Primitives
             ├── lib/
@@ -57,12 +60,14 @@ muxsweep/
 
 Any modification to contracts, API, or UI **must preserve** these invariants:
 
-1. **Withdrawals Never Lock:** `OmnibusVault::withdraw` needs the signature of the account owner (or the vault admin), and nothing else. It MUST work while `OracleGuard` is tripped, unavailable, or the vault is paused. The safety check gates **sweeps to yield only**.
+1. **Withdrawals Never Lock:** `OmnibusVault::withdraw` needs the signature of the account owner, and nothing else. It MUST work while `OracleGuard` is tripped, unavailable, or the vault is paused. The safety check gates **sweeps to yield only**.
 2. **O(1) Share Accounting:** `harvest_yield` updates one global share price (`i128`, `10^18` ray). Never add loops over sub-accounts, or a stored list of them, to deposit, sweep, harvest or withdraw.
 3. **CAP-0084 Wire Format:** Muxed contract addresses use prefix `W` (`version byte = 22 << 3 = 0xB0`), followed by 32-byte contract hash, 8-byte big-endian `u64` muxed ID, and 2-byte little-endian CRC16-XModem checksum (43 raw bytes → 69 Base32 chars). Always validate byte-for-byte parity against `@stellar/stellar-sdk@17.5.0`.
 4. **Label Simulated Data:** Anything not read from or sent to Testnet must be labelled as simulated and must never show a transaction hash or explorer link.
-5. **Yield Must Be Backed:** `YieldAdapter` pays yield only from tokens it holds in its reserve, never from principal.
-6. **Protocol 30 Toolchain Target:** All Soroban contracts target **`wasm32v1-none`** with **`soroban-sdk = "30.1.0"`** and **Stellar CLI `30.1.0`**.
+5. **Yield Must Be Backed:** `YieldAdapter` pays yield only from interest its Blend position has earned, or from its reserve in fixed-rate mode. Never from principal.
+6. **No Admin Access To Customer Money:** Never add a way for the admin or operator to withdraw from an account, change its owner, or replace the guard or adapter contract.
+7. **Plain Transfers Are Credited Once:** `credit_transfer` is keyed by transaction hash and the event index from the RPC event ID (`Number(id.split('-')[1])` of the `transfer` event, not the `fee` event), and never credits more than the vault's unallocated balance. The functions share one signing key, so their schedules must not overlap.
+8. **Protocol 30 Toolchain Target:** All Soroban contracts target **`wasm32v1-none`** with **`soroban-sdk = "30.1.0"`** and **Stellar CLI `30.1.0`**.
 
 ---
 
@@ -82,7 +87,7 @@ Any modification to contracts, API, or UI **must preserve** these invariants:
 # Optional: ./scripts/demo.sh --skip-install
 ```
 
-### On-Chain Verification (25 Checks, No Keys)
+### On-Chain Verification (26 Checks, No Keys)
 
 ```bash
 node scripts/verify-testnet.mjs
@@ -90,7 +95,7 @@ node scripts/verify-testnet.mjs
 
 ### Soroban Smart Contracts (`soroban-sdk 30.1.0`, `wasm32v1-none`)
 
-**Run all 32 contract tests from the workspace root:**
+**Run all 38 contract tests from the workspace root:**
 ```bash
 cargo test --workspace
 ```
@@ -142,7 +147,7 @@ Accounts, balances, transfers and prices from this API are **simulated**; no rou
 | `POST` | `/api/sweep` | Simulated sweep; returns `423 Locked` while the breaker is tripped |
 | `POST` | `/api/harvest` | Simulated harvest |
 | `GET` | `/api/oracle/status` | Simulated prices checked with the contract's formulas and limits |
-| `POST` | `/api/oracle/simulate-attack` | `yieldblox_vwap`, `depeg` or `stale` |
+| `POST` | `/api/oracle/simulate-attack` | `price_spike`, `depeg` or `stale` |
 | `POST` | `/api/oracle/reset` | Restore normal simulated prices |
 | `GET` | `/api/cctp/transfers` | Simulated bridge transfers |
 | `POST` | `/api/cctp/initiate` | Build a `CctpForwarder` payload and simulate the transfer |
@@ -163,15 +168,15 @@ curl -s http://localhost:4001/api/health
 All commands below use `--send no` (read-only simulation against live Testnet RPC) and require **no secret keys**. Live hosted frontend: **https://muxsweep.netlify.app**.
 
 ### Deployed Testnet Contract IDs
-- **`OmnibusVault`:** `CCHHLU75XFFGZA33PAXPGA2JRLBRW2JJ63I4PL2RKIEAUDJNSDOIUFIF`
-- **`OracleGuard`:** `CDLLIUIYKET34BWNNSI7Q3FIKSCNHKIDW7FDC3T3PG6J75AH7P3LIH2W`
-- **`YieldAdapter`:** `CAJ64ZGAPJ46LWE4BNY2J6DZGOI5F26LVA4MANNPTJRR4AD6X4VTFNWZ`
-- **`W...` address of account `#1001`:** `WCHHLU75XFFGZA33PAXPGA2JRLBRW2JJ63I4PL2RKIEAUDJNSDOIUAAAAAAAAAAD5GM2U`
+- **`OmnibusVault`:** `CCYPDX5XOYMJIMK5MQJUCF774BRQ7YC53X7YIMPGVGBAJ7SEHTVKVLXY`
+- **`OracleGuard`:** `CAEV527FJRUAVOPOBMHFBDEH5GGOQ77DQ76M6KTGSTHOXTYRRGFY25V5`
+- **`YieldAdapter`:** `CBOCVOTZBZCLEXFW6D53FSDTA5IUANXDMQLEUVJCQD3RR4MLGTTS5PLD`
+- **`W...` address of account `#1001`:** `WCYPDX5XOYMJIMK5MQJUCF774BRQ7YC53X7YIMPGVGBAJ7SEHTVKUAAAAAAAAAAD5EVQQ`
 
 ### 1. Read Live `OmnibusVault` Metrics (`share_price_ray`, TVL, Oracle State)
 ```bash
 stellar contract invoke \
-  --id CCHHLU75XFFGZA33PAXPGA2JRLBRW2JJ63I4PL2RKIEAUDJNSDOIUFIF \
+  --id CCYPDX5XOYMJIMK5MQJUCF774BRQ7YC53X7YIMPGVGBAJ7SEHTVKVLXY \
   --rpc-url https://soroban-testnet.stellar.org \
   --network-passphrase "Test SDF Network ; September 2015" \
   --source-account GBY5Z3LDONXR3WST6ORWFY4FE6YME7SI5PQRWUBIRG5QJZZZMTMXTJQN \
@@ -182,7 +187,7 @@ stellar contract invoke \
 ### 2. Inspect Live CAP-0084 Sub-Account `#1001` Balance & Shares
 ```bash
 stellar contract invoke \
-  --id CCHHLU75XFFGZA33PAXPGA2JRLBRW2JJ63I4PL2RKIEAUDJNSDOIUFIF \
+  --id CCYPDX5XOYMJIMK5MQJUCF774BRQ7YC53X7YIMPGVGBAJ7SEHTVKVLXY \
   --rpc-url https://soroban-testnet.stellar.org \
   --network-passphrase "Test SDF Network ; September 2015" \
   --source-account GBY5Z3LDONXR3WST6ORWFY4FE6YME7SI5PQRWUBIRG5QJZZZMTMXTJQN \
@@ -193,7 +198,7 @@ stellar contract invoke \
 ### 3. Check Live `OracleGuard` Safety Report
 ```bash
 stellar contract invoke \
-  --id CDLLIUIYKET34BWNNSI7Q3FIKSCNHKIDW7FDC3T3PG6J75AH7P3LIH2W \
+  --id CAEV527FJRUAVOPOBMHFBDEH5GGOQ77DQ76M6KTGSTHOXTYRRGFY25V5 \
   --rpc-url https://soroban-testnet.stellar.org \
   --network-passphrase "Test SDF Network ; September 2015" \
   --source-account GBY5Z3LDONXR3WST6ORWFY4FE6YME7SI5PQRWUBIRG5QJZZZMTMXTJQN \
@@ -204,7 +209,7 @@ stellar contract invoke \
 ### 4. Inspect Live `YieldAdapter` Strategy & Reserve State
 ```bash
 stellar contract invoke \
-  --id CAJ64ZGAPJ46LWE4BNY2J6DZGOI5F26LVA4MANNPTJRR4AD6X4VTFNWZ \
+  --id CBOCVOTZBZCLEXFW6D53FSDTA5IUANXDMQLEUVJCQD3RR4MLGTTS5PLD \
   --rpc-url https://soroban-testnet.stellar.org \
   --network-passphrase "Test SDF Network ; September 2015" \
   --source-account GBY5Z3LDONXR3WST6ORWFY4FE6YME7SI5PQRWUBIRG5QJZZZMTMXTJQN \

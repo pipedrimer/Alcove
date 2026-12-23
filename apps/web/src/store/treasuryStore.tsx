@@ -37,6 +37,7 @@ import {
   fetchLiveSubAccount,
   fetchLiveVaultMetrics,
   stroopsToDecimal,
+  submitClaim,
   submitDeposit,
   submitHarvest,
   submitSweep,
@@ -75,7 +76,7 @@ export interface LiveState {
   strategy: LiveStrategy | null;
 }
 
-export type LiveAction = 'deposit' | 'withdraw' | 'sweep' | 'harvest';
+export type LiveAction = 'claim' | 'deposit' | 'withdraw' | 'sweep' | 'harvest';
 
 interface TreasuryStore {
   activeView: NavViewId;
@@ -99,6 +100,7 @@ interface TreasuryStore {
   createTestnetAccounts: (count: number, label: string) => TestnetAccount[];
   liveEvents: LiveEvent[];
   liveTxPending: LiveAction | null;
+  liveClaim: (account: TestnetAccount) => Promise<boolean>;
   liveDeposit: (account: TestnetAccount, stroops: bigint) => Promise<boolean>;
   liveWithdraw: (account: TestnetAccount, stroops: bigint) => Promise<boolean>;
   liveSweep: () => Promise<boolean>;
@@ -316,7 +318,7 @@ export function TreasuryProvider({ children }: { children: ReactNode }) {
         tone: saved ? 'emerald' : 'gold',
         title: total === 1 ? 'Address created' : `${total} addresses created`,
         description: saved
-          ? 'Nothing was sent to the network. The first deposit makes your wallet the owner.'
+          ? 'Nothing was sent to the network. Claim the address before you share it.'
           : 'This browser blocks storage. Copy the account ID before you close the page.',
       });
       return created;
@@ -378,6 +380,14 @@ export function TreasuryProvider({ children }: { children: ReactNode }) {
     [pushToast, refreshLive, wallet.connected, wallet.publicKey]
   );
 
+  const liveClaim = useCallback(
+    (account: TestnetAccount) =>
+      runLive('claim', { type: 'claim', title: `Claim of ${account.label}`, muxId: account.muxId }, () =>
+        submitClaim(wallet, account.muxId)
+      ),
+    [runLive, wallet]
+  );
+
   const liveDeposit = useCallback(
     (account: TestnetAccount, stroops: bigint) =>
       runLive(
@@ -389,15 +399,17 @@ export function TreasuryProvider({ children }: { children: ReactNode }) {
           amountXlm: Number(stroopsToDecimal(stroops)),
         },
         async () => {
-          // Read the owner again: a deposit into someone else's account could not be withdrawn.
+          // Read the owner again. If it is not the one shown on screen, somebody claimed the
+          // account in the meantime and the money would go to them.
           const { owner } = await fetchLiveSubAccount(account.muxId);
-          if (owner && owner !== wallet.publicKey) {
-            throw new Error('Another wallet owns this account, so you could not withdraw. Create your own.');
+          const shown = liveAccounts[account.muxId]?.owner ?? null;
+          if (owner && owner !== wallet.publicKey && owner !== shown) {
+            throw new Error('Another wallet has just become the owner of this account. Nothing was sent.');
           }
           return submitDeposit(wallet, account.wAddress, stroops);
         }
       ),
-    [runLive, wallet]
+    [liveAccounts, runLive, wallet]
   );
 
   const liveWithdraw = useCallback(
@@ -479,6 +491,7 @@ export function TreasuryProvider({ children }: { children: ReactNode }) {
     createTestnetAccounts,
     liveEvents,
     liveTxPending,
+    liveClaim,
     liveDeposit,
     liveWithdraw,
     liveSweep,

@@ -47,26 +47,31 @@ function LiveYield() {
   return (
     <>
       <PageHeader title="Yield" mode="testnet">
-        Deposits earn a fixed Testnet rate. The money comes from a reserve the team funded, not from
-        borrowers, and nothing is deposited in Blend yet.
+        When money comes in, the vault keeps 10% as cash and lends the rest to a Blend pool on
+        Testnet. Borrowers in that pool pay the interest. Withdrawals use the cash first. If the
+        pool is short of cash, the rest may have to wait.
       </PageHeader>
 
       <Stats
         items={[
           {
-            label: 'Rate',
-            value: strategy ? `${(strategy.apyBps / 100).toFixed(2)}%` : pending,
-            note: 'Per year, set by the admin',
+            label: 'Pool rate now',
+            value: strategy
+              ? strategy.supplyRatePct === null
+                ? 'Unavailable'
+                : `${strategy.supplyRatePct.toFixed(1)}%`
+              : pending,
+            note: 'Per year, from test borrowers. It changes all the time and is not a forecast',
           },
           {
-            label: 'Earning',
+            label: 'Lent out',
             value: metrics ? formatXlm(metrics.deployedXlm, 2) : pending,
-            note: 'Held by the yield adapter',
+            note: 'In the Blend test pool',
           },
           {
-            label: 'Reserve left',
-            value: strategy ? formatXlm(strategy.reserveXlm, 4) : pending,
-            note: 'Pays the yield. At zero, yield stops',
+            label: 'Ready to harvest',
+            value: strategy ? formatXlm(strategy.unharvestedXlm, 4) : pending,
+            note: 'Interest since the last harvest',
           },
           {
             label: 'Share price',
@@ -91,8 +96,9 @@ function LiveYield() {
               {liveTxPending === 'harvest' ? 'Waiting for Testnet…' : 'Harvest yield'}
             </Button>
             <p className="mt-2 text-xs leading-relaxed text-[#5C5C58]">
-              Adds the yield earned since the last harvest to the share price. It is one update, so
-              every account gains at once. Any wallet can call it.
+              Adds the interest earned since the last harvest to the share price. It is one update,
+              so every account gains at once. Any wallet can call it, and the team&apos;s service
+              does so every 30 minutes.
             </p>
           </div>
           <div>

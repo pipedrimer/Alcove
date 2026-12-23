@@ -34,14 +34,15 @@ interface ContractEntry {
 const OWN_CONTRACTS: ContractEntry[] = [
   { name: 'OmnibusVault', role: 'Holds deposits and counts shares per account', address: VAULT_ID },
   { name: 'OracleGuard', role: 'Compares two prices and stops sweeps', address: ORACLE_GUARD_ID },
-  { name: 'YieldAdapter', role: 'Pays Testnet yield from a funded reserve', address: YIELD_ADAPTER_ID },
+  { name: 'YieldAdapter', role: 'Lends to Blend and collects the interest', address: YIELD_ADAPTER_ID },
 ];
 
 const EXTERNAL_GROUPS: { title: string; note: string; items: ContractEntry[] }[] = [
   {
     title: 'Used by the live vault',
-    note: 'The vault calls the XLM contract. The keeper reads the Reflector price.',
+    note: 'Money moves through the first two. The keeper reads the Reflector price.',
     items: [
+      { name: 'Blend Testnet pool', role: 'Lending pool that pays the interest', address: EXTERNAL.blendTestnetPool },
       { name: 'Testnet XLM', role: 'Token the vault holds', address: EXTERNAL.xlmAsset },
       { name: 'Reflector prices', role: 'Source of feed 1', address: EXTERNAL.reflectorExternalOracle },
     ],
@@ -52,7 +53,6 @@ const EXTERNAL_GROUPS: { title: string; note: string; items: ContractEntry[] }[]
     items: [
       { name: 'Circle CctpForwarder', role: 'Mints bridged USDC and forwards it', address: EXTERNAL.cctpForwarder },
       { name: 'Testnet USDC', role: "Circle's USDC on Stellar Testnet", address: EXTERNAL.usdcAsset },
-      { name: 'Blend Testnet pool', role: 'Lending pool', address: EXTERNAL.blendTestnetPool },
       { name: 'Reflector Stellar DEX prices', role: 'Second on-chain price source', address: EXTERNAL.reflectorDexOracle },
     ],
   },
@@ -282,12 +282,23 @@ export function ProtocolInspectorView() {
       </Panel>
 
       <Panel className="p-5 sm:p-6">
-        <h2 className="text-base font-semibold">What the team can still do</h2>
+        <h2 className="text-base font-semibold">What you still have to trust</h2>
         <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-[#5C5C58]">
-          <li>The vault admin can withdraw from any account and change who owns it.</li>
+          <li>
+            Only the owner of an account can withdraw from it. The contract gives the team no way to
+            take the money, change an owner or replace the other two contracts.
+          </li>
           <li>The admin can pause deposits, sweeps and harvests, but not withdrawals.</li>
-          <li>The admin can replace the safety contract and the yield contract.</li>
+          <li>
+            The team&apos;s service reports which account an ordinary transfer was for. The vault
+            never credits more than it received, but it cannot check the report itself, so a wrong
+            report could credit the wrong account. Each report is public, with the original transaction hash.
+          </li>
           <li>The team&apos;s keeper writes the two prices that the safety check compares.</li>
+          <li>
+            Money lent to Blend carries the risk of that pool. If the pool is short of cash,
+            withdrawals beyond the liquid part have to wait.
+          </li>
           <li>The contracts have not had an outside security audit. Use Testnet only.</li>
         </ul>
       </Panel>

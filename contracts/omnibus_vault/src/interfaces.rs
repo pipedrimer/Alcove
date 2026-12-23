@@ -17,7 +17,7 @@ pub struct SafetyReport {
 
 /// Cross-contract client interface for MuxSweep's `oracle_guard` SEP-40 circuit breaker.
 ///
-/// Guards against YieldBlox-style oracle manipulation, price depeg, divergence, or stale feeds.
+/// Detects two price feeds that disagree, drift from $1.00, jump or get too old.
 #[contractclient(name = "OracleGuardClient")]
 pub trait OracleGuardInterface {
     /// Evaluates all 4 oracle safety invariants and latches the circuit breaker on violation.

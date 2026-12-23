@@ -125,7 +125,9 @@ function LiveGuard() {
           <p className="mt-3 text-xs leading-relaxed text-[#6B6B66]">
             USDC in US dollars. The team&apos;s keeper copies both prices into the contract about
             every 30 minutes, so you rely on that keeper. If either source is down, it writes nothing
-            and the prices become too old.
+            and the prices become too old. The check watches USDC because the vault is meant to hold
+            it later. Today it holds XLM, so this shows how the stop works and does not protect
+            against a fall in the XLM price.
           </p>
           <a
             href={explorerContractUrl(ORACLE_GUARD_ID)}

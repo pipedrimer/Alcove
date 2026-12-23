@@ -4,9 +4,9 @@ extern crate std;
 
 use soroban_sdk::{
     contract, contractimpl, contracttype, symbol_short,
-    testutils::{storage::Instance as _, Address as _, MuxedAddress as _},
+    testutils::{storage::Instance as _, Address as _, MockAuth, MockAuthInvoke, MuxedAddress as _},
     token::{Client as TokenClient, StellarAssetClient},
-    Address, BytesN, Env, MuxedAddress,
+    Address, BytesN, Env, IntoVal, MuxedAddress,
 };
 
 use crate::{
@@ -194,6 +194,7 @@ impl MockYieldAdapter {
 struct VaultFixture<'a> {
     env: Env,
     admin: Address,
+    operator: Address,
     token_id: Address,
     token: TokenClient<'a>,
     token_admin: StellarAssetClient<'a>,
@@ -206,10 +207,18 @@ struct VaultFixture<'a> {
 }
 
 fn setup_fixture() -> VaultFixture<'static> {
+    setup_fixture_with_oracle(None)
+}
+
+/// `oracle_override` replaces the working mock oracle, to test a broken one.
+fn setup_fixture_with_oracle(
+    oracle_override: Option<fn(&Env, &Address) -> Address>,
+) -> VaultFixture<'static> {
     let env = Env::default();
     env.mock_all_auths();
 
     let admin = Address::generate(&env);
+    let operator = Address::generate(&env);
     let token_issuer = Address::generate(&env);
     let sac = env.register_stellar_asset_contract_v2(token_issuer);
     let token_id = sac.address();
@@ -218,7 +227,6 @@ fn setup_fixture() -> VaultFixture<'static> {
     let adapter_id = env.register(MockYieldAdapter, ());
     let vault_id = env.register(OmnibusVault, ());
 
-    // Leak env references safely for test-only fixture ergonomics? No — build clients from cloned Env!
     let token = TokenClient::new(&env, &token_id);
     let token_admin = StellarAssetClient::new(&env, &token_id);
     let oracle = MockOracleGuardClient::new(&env, &oracle_id);
@@ -228,12 +236,14 @@ fn setup_fixture() -> VaultFixture<'static> {
     oracle.set_safe(&true);
     adapter.init(&token_id);
 
-    // 10% idle reserve buffer (1000 bps), 50 bps max oracle deviation
-    vault.initialize(&admin, &token_id, &adapter_id, &oracle_id, &1000, &50);
+    let vault_oracle = oracle_override.map_or(oracle_id.clone(), |make| make(&env, &token_id));
+    // 10% idle reserve buffer (1000 bps)
+    vault.initialize(&admin, &operator, &token_id, &adapter_id, &vault_oracle, &1000);
 
     VaultFixture {
         env,
         admin,
+        operator,
         token_id,
         token,
         token_admin,
@@ -282,17 +292,19 @@ fn test_cap0084_muxed_w_address_routing_and_o1_yield_across_12_sub_accounts() {
         total_deposited += amount;
     }
 
-    // Also test plain C... address (no muxed ID) routing cleanly to sub_account[0]
+    // A plain C... address and ID 0 name no account, so nothing may be credited to them
     let plain_vault_muxed: MuxedAddress = fx.vault_id.clone().into();
     assert_eq!(plain_vault_muxed.id(), None);
-    let default_id = fx
-        .vault
-        .deposit_muxed(&depositor, &plain_vault_muxed, &(2_000 * USDC));
-    assert_eq!(default_id, 0);
-    total_deposited += 2_000 * USDC;
-
-    // Verify 13 active sub-accounts (1001..=1012 + 0)
-    assert_eq!(fx.vault.get_vault_metrics().active_sub_accounts_count, 13);
+    assert_eq!(
+        fx.vault
+            .try_deposit_muxed(&depositor, &plain_vault_muxed, &(2_000 * USDC)),
+        Err(Ok(Error::InvalidMuxedTarget))
+    );
+    assert_eq!(
+        fx.vault.try_deposit_for_id(&depositor, &0, &(2_000 * USDC)),
+        Err(Ok(Error::InvalidMuxedTarget))
+    );
+    assert_eq!(fx.vault.get_vault_metrics().active_sub_accounts_count, 12);
 
     // Verify 90% swept to yield_adapter, 10% idle buffer retained
     let metrics = fx.vault.get_vault_metrics();
@@ -330,7 +342,6 @@ fn test_cap0084_muxed_w_address_routing_and_o1_yield_across_12_sub_accounts() {
         assert_eq!(fx.vault.get_sub_account_value(&muxed_id), expected_value);
         assert_eq!(fx.vault.get_sub_account(&muxed_id).shares, principal);
     }
-    assert_eq!(fx.vault.get_sub_account_value(&0), 2_200 * USDC);
 
     // Late depositor #13 deposits 1,100 USDC at share price 1.10 -> gets 1,000 USDC shares
     let late_w = MuxedAddress::new(fx.vault_id.clone(), 2001);
@@ -370,8 +381,22 @@ fn test_cctp_domain_27_hook_settlement_base_sepolia_to_stellar() {
     );
     assert_eq!(rogue_res, Err(Ok(Error::Unauthorized)));
 
-    // Authorized CctpForwarder settles bridged USDC directly into sub_account[27_000_042]
+    // Bridged money is refused while nobody owns the account, because nobody could withdraw it
     fx.token_admin.mint(&cctp_forwarder, &bridged_amount);
+    assert_eq!(
+        fx.vault.try_on_cctp_receive(
+            &cctp_forwarder,
+            &base_sepolia_domain,
+            &evm_sender,
+            &target_muxed_id,
+            &bridged_amount,
+        ),
+        Err(Ok(Error::SubAccountUnclaimed))
+    );
+    let customer = Address::generate(&fx.env);
+    fx.vault.register_sub_account(&customer, &target_muxed_id);
+
+    // Authorized CctpForwarder settles bridged USDC directly into sub_account[27_000_042]
     let shares = fx.vault.on_cctp_receive(
         &cctp_forwarder,
         &base_sepolia_domain,
@@ -393,72 +418,113 @@ fn test_cctp_domain_27_hook_settlement_base_sepolia_to_stellar() {
 }
 
 // =============================================================================
-// Test 3: Surplus-Verified Direct W... Reconciliation & Over-Credit Rejection
+// Test 3: Plain W... Transfers Are Credited Once, And Only If The Money Arrived
 // =============================================================================
 
 #[test]
-fn test_surplus_verified_direct_muxed_reconciliation_and_exploit_rejection() {
+fn test_plain_transfers_are_credited_once_and_only_if_received() {
     let fx = setup_fixture();
     let alice = Address::generate(&fx.env);
-    let external_sender = Address::generate(&fx.env);
-    let attacker = Address::generate(&fx.env);
+    let sender = Address::generate(&fx.env);
+    let tx = BytesN::from_array(&fx.env, &[7; 32]);
 
-    // Baseline normal deposit of 10,000 USDC
     fx.token_admin.mint(&alice, &(10_000 * USDC));
     fx.vault.deposit_for_id(&alice, &101, &(10_000 * USDC));
 
-    // Zero unallocated surplus before direct SAC transfer
-    assert_eq!(fx.vault.get_vault_metrics().unallocated_surplus, 0);
-
-    // Attempt to fake-credit without real surplus -> REJECTED!
-    let fake_credit = fx
-        .vault
-        .try_reconcile_direct_muxed(&fx.admin, &777, &(1 * USDC));
-    assert_eq!(fake_credit, Err(Ok(Error::InsufficientUnallocatedSurplus)));
-
-    // External institution sends 25,000 USDC directly via SAC transfer to vault's W... address
-    let direct_amount = 25_000 * USDC;
-    fx.token_admin.mint(&external_sender, &direct_amount);
-    let w_target: MuxedAddress = MuxedAddress::new(fx.vault_id.clone(), 777);
-    fx.token.transfer(&external_sender, &w_target, &direct_amount);
-
-    // Vault telemetry immediately sees exact 25,000 USDC unallocated surplus
+    // Nothing was sent, so nothing can be credited
     assert_eq!(
-        fx.vault.get_vault_metrics().unallocated_surplus,
-        direct_amount
+        fx.vault.try_credit_transfer(&777, &sender, &USDC, &tx, &0),
+        Err(Ok(Error::InsufficientUnallocatedSurplus))
     );
 
-    // Non-admin operator CANNOT reconcile
-    let unauth = fx
-        .vault
-        .try_reconcile_direct_muxed(&attacker, &777, &direct_amount);
-    assert_eq!(unauth, Err(Ok(Error::Unauthorized)));
+    let amount = 25_000 * USDC;
+    fx.token_admin.mint(&sender, &(2 * amount));
+    let w_target = MuxedAddress::new(fx.vault_id.clone(), 777);
+    fx.token.transfer(&sender, &w_target, &amount);
+    assert_eq!(fx.vault.get_vault_metrics().unallocated_surplus, amount);
 
-    // Over-crediting by even 1 stroop above verified surplus MUST fail!
-    let over_credit =
+    // Not even one unit more than what arrived
+    assert_eq!(
         fx.vault
-            .try_reconcile_direct_muxed(&fx.admin, &777, &(direct_amount + 1));
-    assert_eq!(over_credit, Err(Ok(Error::InsufficientUnallocatedSurplus)));
-
-    // Exact reconciliation succeeds, credits sub_account[777], and sweeps excess to yield
-    let minted = fx
-        .vault
-        .reconcile_direct_muxed(&fx.admin, &777, &direct_amount);
-    assert_eq!(minted, direct_amount);
-    assert_eq!(fx.vault.get_sub_account_value(&777), direct_amount);
-    assert_eq!(fx.vault.get_vault_metrics().unallocated_surplus, 0);
-    assert_eq!(
-        fx.vault.get_vault_metrics().total_managed_assets,
-        35_000 * USDC
+            .try_credit_transfer(&777, &sender, &(amount + 1), &tx, &0),
+        Err(Ok(Error::InsufficientUnallocatedSurplus))
     );
 
-    // Replaying reconciliation a second time MUST fail (surplus is now 0)!
-    let replay = fx.vault.try_reconcile_direct_muxed(&fx.admin, &777, &1);
-    assert_eq!(replay, Err(Ok(Error::InsufficientUnallocatedSurplus)));
+    assert!(!fx.vault.is_transfer_credited(&tx, &0));
+    assert_eq!(
+        fx.vault.credit_transfer(&777, &sender, &amount, &tx, &0),
+        amount
+    );
+    assert!(fx.vault.is_transfer_credited(&tx, &0));
+    assert_eq!(fx.vault.get_sub_account_value(&777), amount);
+    assert_eq!(fx.vault.get_vault_metrics().unallocated_surplus, 0);
+
+    // A second transfer is waiting. Reporting the first one again must not consume it.
+    fx.token.transfer(&sender, &w_target, &amount);
+    assert_eq!(
+        fx.vault
+            .try_credit_transfer(&777, &sender, &amount, &tx, &0),
+        Err(Ok(Error::TransferAlreadyCredited))
+    );
+    fx.vault.credit_transfer(&777, &sender, &amount, &tx, &1);
+
+    // The sender owns an account nobody had claimed
+    fx.vault.withdraw(&777, &sender, &(2 * amount), &sender);
+    assert_eq!(fx.token.balance(&sender), 2 * amount);
+}
+
+#[test]
+fn test_plain_transfer_to_a_claimed_account_belongs_to_its_owner() {
+    let fx = setup_fixture();
+    let business = Address::generate(&fx.env);
+    let payer = Address::generate(&fx.env);
+    let tx = BytesN::from_array(&fx.env, &[9; 32]);
+    fx.token_admin.mint(&payer, &(50 * USDC));
+
+    fx.vault.register_sub_account(&business, &2024);
+    fx.token.transfer(
+        &payer,
+        &MuxedAddress::new(fx.vault_id.clone(), 2024),
+        &(50 * USDC),
+    );
+    fx.vault
+        .credit_transfer(&2024, &payer, &(50 * USDC), &tx, &0);
+
+    assert_eq!(
+        fx.vault.try_withdraw(&2024, &payer, &USDC, &payer),
+        Err(Ok(Error::Unauthorized))
+    );
+    fx.vault
+        .withdraw(&2024, &business, &(50 * USDC), &business);
+    assert_eq!(fx.token.balance(&business), 50 * USDC);
+}
+
+#[test]
+#[should_panic(expected = "Auth")]
+fn test_only_the_operator_can_credit_transfers() {
+    let fx = setup_fixture();
+    let sender = Address::generate(&fx.env);
+    let tx = BytesN::from_array(&fx.env, &[1; 32]);
+    fx.token_admin.mint(&sender, &USDC);
+    fx.token
+        .transfer(&sender, &MuxedAddress::new(fx.vault_id.clone(), 5), &USDC);
+
+    // Signed by the admin instead of the operator
+    fx.vault
+        .mock_auths(&[MockAuth {
+            address: &fx.admin,
+            invoke: &MockAuthInvoke {
+                contract: &fx.vault_id,
+                fn_name: "credit_transfer",
+                args: (5u64, sender.clone(), USDC, tx.clone(), 0u32).into_val(&fx.env),
+                sub_invokes: &[],
+            },
+        }])
+        .credit_transfer(&5, &sender, &USDC, &tx, &0);
 }
 
 // =============================================================================
-// Test 4: YieldBlox Oracle Circuit Breaker — Halts Sweep, Withdraws Stay Open!
+// Test 4: Oracle Circuit Breaker — Halts Sweep, Withdraws Stay Open!
 // =============================================================================
 
 #[test]
@@ -468,8 +534,8 @@ fn test_oracle_circuit_breaker_halts_sweep_while_keeping_withdraw_open() {
     let recipient = Address::generate(&fx.env);
     let sub_id: u64 = 8080;
 
-    // Assign sub-account owner and deposit 20,000 USDC while oracle is healthy
-    fx.vault.set_sub_account_owner(&sub_id, &treasury_user);
+    // Claim the sub-account and deposit 20,000 USDC while oracle is healthy
+    fx.vault.register_sub_account(&treasury_user, &sub_id);
     fx.token_admin.mint(&treasury_user, &(30_000 * USDC));
     let w_addr = MuxedAddress::new(fx.vault_id.clone(), sub_id);
     fx.vault
@@ -485,7 +551,7 @@ fn test_oracle_circuit_breaker_halts_sweep_while_keeping_withdraw_open() {
     fx.vault.harvest_yield();
     assert_eq!(fx.vault.get_sub_account_value(&sub_id), 22_000 * USDC);
 
-    // === TRIP ORACLE CIRCUIT BREAKER (Simulated YieldBlox Oracle Manipulation / Depeg) ===
+    // === TRIP ORACLE CIRCUIT BREAKER (simulated price manipulation / depeg) ===
     fx.oracle.set_safe(&false);
     assert!(!fx.vault.get_vault_metrics().oracle_healthy);
 
@@ -545,11 +611,11 @@ fn test_withdraw_authorization_and_admin_emergency_controls() {
     // Double initialization must fail
     let reinit = fx.vault.try_initialize(
         &fx.admin,
+        &fx.operator,
         &fx.token_id,
         &fx.adapter_id,
         &fx.oracle_id,
         &1000,
-        &50,
     );
     assert_eq!(reinit, Err(Ok(Error::AlreadyInitialized)));
 
@@ -569,6 +635,14 @@ fn test_withdraw_authorization_and_admin_emergency_controls() {
             .try_withdraw(&555, &intruder, &(1_000 * USDC), &intruder),
         Err(Ok(Error::Unauthorized))
     );
+
+    // Neither can the admin or the operator, even with their own valid signature
+    for insider in [&fx.admin, &fx.operator] {
+        assert_eq!(
+            fx.vault.try_withdraw(&555, insider, &1, insider),
+            Err(Ok(Error::Unauthorized))
+        );
+    }
 
     // No admin step is needed before the depositor can withdraw
     assert_eq!(fx.vault.get_sub_account(&555).owner, Some(owner.clone()));
@@ -595,16 +669,15 @@ fn test_withdraw_authorization_and_admin_emergency_controls() {
         Err(Ok(Error::InsufficientBalance))
     );
 
-    // Admin can update oracle_guard and yield_adapter and unpause
-    let new_oracle = fx.env.register(MockOracleGuard, ());
-    let new_adapter = fx.env.register(MockYieldAdapter, ());
-    fx.vault.update_oracle_guard(&new_oracle);
-    fx.vault.update_yield_adapter(&new_adapter);
+    // The admin can change the operator and unpause; the contracts stay the same
+    let new_operator = Address::generate(&fx.env);
+    fx.vault.set_operator(&new_operator);
     fx.vault.set_paused(&false);
 
     let cfg = fx.vault.get_config();
-    assert_eq!(cfg.oracle_guard, new_oracle);
-    assert_eq!(cfg.yield_adapter, new_adapter);
+    assert_eq!(cfg.operator, new_operator);
+    assert_eq!(cfg.oracle_guard, fx.oracle_id);
+    assert_eq!(cfg.yield_adapter, fx.adapter_id);
     assert!(!cfg.paused);
 }
 
@@ -685,39 +758,50 @@ fn test_registering_an_id_protects_it_from_other_payers() {
 }
 
 #[test]
-fn test_funded_unowned_accounts_and_shared_id_zero_cannot_be_seized() {
+fn test_id_zero_cannot_be_claimed() {
     let fx = setup_fixture();
-    let forwarder = Address::generate(&fx.env);
-    let attacker = Address::generate(&fx.env);
-    fx.token_admin.mint(&forwarder, &(1_000 * USDC));
-    fx.token_admin.mint(&attacker, &(10 * USDC));
-
-    // Bridged funds land in an account nobody owns yet
-    fx.vault.set_cctp_forwarder(&Some(forwarder.clone()));
-    let evm_sender = BytesN::from_array(&fx.env, &[0xCD; 32]);
-    fx.vault
-        .on_cctp_receive(&forwarder, &6, &evm_sender, &900, &(1_000 * USDC));
-    assert_eq!(fx.vault.get_sub_account(&900).owner, None);
-
-    // Neither a dust deposit nor registration may take it over
-    fx.vault.deposit_for_id(&attacker, &900, &1);
-    assert_eq!(fx.vault.get_sub_account(&900).owner, None);
+    let anyone = Address::generate(&fx.env);
     assert_eq!(
-        fx.vault.try_register_sub_account(&attacker, &900),
-        Err(Ok(Error::SubAccountTaken))
-    );
-    assert_eq!(
-        fx.vault.try_withdraw(&900, &attacker, &1, &attacker),
-        Err(Ok(Error::Unauthorized))
-    );
-
-    // ID 0 collects plain `C...` deposits from everyone, so nobody may own it
-    fx.vault.deposit_for_id(&attacker, &0, &(1 * USDC));
-    assert_eq!(fx.vault.get_sub_account(&0).owner, None);
-    assert_eq!(
-        fx.vault.try_register_sub_account(&attacker, &0),
+        fx.vault.try_register_sub_account(&anyone, &0),
         Err(Ok(Error::InvalidMuxedTarget))
     );
+}
+
+#[test]
+fn test_new_deposits_get_no_share_of_earlier_yield() {
+    let fx = setup_fixture();
+    let alice = Address::generate(&fx.env);
+    let late = Address::generate(&fx.env);
+    fx.token_admin.mint(&alice, &(1_000 * USDC));
+    fx.token_admin.mint(&late, &(1_000 * USDC));
+    fx.vault.deposit_for_id(&alice, &1, &(1_000 * USDC));
+
+    // 100 USDC was earned but nobody has harvested it yet
+    fx.token_admin.mint(&fx.adapter_id, &(100 * USDC));
+    fx.adapter.accrue_yield(&(100 * USDC));
+
+    fx.vault.deposit_for_id(&late, &2, &(1_000 * USDC));
+    assert_eq!(fx.vault.get_sub_account_value(&1), 1_100 * USDC);
+    let late_value = fx.vault.get_sub_account_value(&2);
+    assert!(late_value <= 1_000 * USDC && late_value >= 1_000 * USDC - 2);
+}
+
+#[test]
+fn test_leftover_yield_cannot_inflate_a_dust_share() {
+    let fx = setup_fixture();
+    let attacker = Address::generate(&fx.env);
+    let victim = Address::generate(&fx.env);
+    fx.token_admin.mint(&attacker, &USDC);
+    fx.token_admin.mint(&victim, &(100 * USDC));
+
+    // Yield is left in the adapter and the only share in the vault is worth one unit
+    fx.token_admin.mint(&fx.adapter_id, &(30 * USDC));
+    fx.adapter.accrue_yield(&(30 * USDC));
+    fx.vault.deposit_for_id(&attacker, &1, &1);
+    assert_eq!(fx.vault.harvest_yield(), 0);
+
+    fx.vault.deposit_for_id(&victim, &2, &(100 * USDC));
+    assert_eq!(fx.vault.get_sub_account_value(&2), 100 * USDC);
 }
 
 // =============================================================================
@@ -726,13 +810,11 @@ fn test_funded_unowned_accounts_and_shared_id_zero_cannot_be_seized() {
 
 #[test]
 fn test_withdraw_and_deposit_survive_a_failing_oracle_contract() {
-    let fx = setup_fixture();
+    // The token contract has no `is_safe`, so every guard call fails
+    let fx = setup_fixture_with_oracle(Some(|_, token| token.clone()));
     let alice = Address::generate(&fx.env);
     fx.token_admin.mint(&alice, &(1_000 * USDC));
     fx.vault.deposit_for_id(&alice, &5, &(600 * USDC));
-
-    // The token contract has no `is_safe`, so every guard call now fails
-    fx.vault.update_oracle_guard(&fx.token_id);
     assert!(!fx.vault.get_vault_metrics().oracle_healthy);
     assert_eq!(
         fx.vault.try_sweep_to_yield(),

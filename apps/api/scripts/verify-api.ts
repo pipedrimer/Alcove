@@ -167,7 +167,7 @@ async function verifyEndpoints(): Promise<void> {
     await fetch(`${BASE}/api/oracle/simulate-attack`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: 'yieldblox_vwap' }),
+      body: JSON.stringify({ type: 'price_spike' }),
     })
   ).json()) as Record<string, any>;
   assert.equal(attackRes.circuitBreakerTripped, true);
@@ -175,7 +175,7 @@ async function verifyEndpoints(): Promise<void> {
   assert.equal(attackRes.withdrawalsOpen, true);
   assert.equal(attackRes.divergenceBps, 1554, 'same result as the contract for $1.184 and $1.000');
   assert.equal(attackRes.depegBps, 1840);
-  console.log(`  POST /api/oracle/simulate-attack (yieldblox_vwap) -> tripped=${attackRes.circuitBreakerTripped}, divergence=${attackRes.divergenceBps}bps`);
+  console.log(`  POST /api/oracle/simulate-attack (price_spike) -> tripped=${attackRes.circuitBreakerTripped}, divergence=${attackRes.divergenceBps}bps`);
 
   const sweepBlocked = await fetch(`${BASE}/api/sweep`, { method: 'POST' });
   assert.equal(sweepBlocked.status, 423, 'Sweep MUST be blocked with HTTP 423 when oracle breaker tripped');

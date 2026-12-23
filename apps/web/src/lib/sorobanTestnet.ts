@@ -49,9 +49,12 @@ export interface LiveOracleReport {
 }
 
 export interface LiveStrategy {
-  apyBps: number;
-  principalXlm: number;
-  reserveXlm: number;
+  /** True while the adapter lends to the Blend pool. */
+  blendLive: boolean;
+  /** Interest earned since the last harvest. */
+  unharvestedXlm: number;
+  /** The pool's current yearly lending rate in percent, or null if the pool could not be read. */
+  supplyRatePct: number | null;
 }
 
 export interface LiveSubAccount {
@@ -154,15 +157,49 @@ export async function fetchLiveOracleReport(): Promise<LiveOracleReport> {
   };
 }
 
+/**
+ * What the Blend pool pays lenders of XLM at this moment, before compounding. Follows the
+ * interest formula of Blend v2: the borrow rate depends on how much of the pool is lent out, and
+ * lenders get that rate on the lent part, minus the share of the pool's backstop.
+ */
+async function fetchBlendSupplyRatePct(): Promise<number> {
+  const pool = PROTOCOL_CONFIG.blendTestnetPoolId;
+  const [reserve, poolConfig] = await Promise.all([
+    read<{ config: Record<string, number>; data: Record<string, bigint> }>(
+      pool,
+      'get_reserve',
+      Address.fromString(PROTOCOL_CONFIG.xlmAssetId).toScVal()
+    ),
+    read<{ bstop_rate: number }>(pool, 'get_config'),
+  ]);
+  const unit = (value: number | bigint) => Number(value) / 1e7;
+  const { config, data } = reserve;
+  const lent = Number(data.d_supply) * Number(data.d_rate);
+  const supplied = Number(data.b_supply) * Number(data.b_rate);
+  if (!(supplied > 0)) throw new Error('The Blend pool holds no XLM.');
+
+  const used = lent / supplied;
+  const target = unit(config.util);
+  const modifier = unit(data.ir_mod);
+  const [base, one, two, three] = [config.r_base, config.r_one, config.r_two, config.r_three].map(unit);
+  let borrowRate: number;
+  if (used <= target) borrowRate = modifier * ((used / target) * one + base);
+  else if (used <= 0.95) {
+    borrowRate = modifier * (((used - target) / (0.95 - target)) * two + one + base);
+  } else borrowRate = ((used - 0.95) / 0.05) * three + modifier * (two + one + base);
+
+  return borrowRate * used * (1 - unit(poolConfig.bstop_rate)) * 100;
+}
+
 export async function fetchLiveStrategy(): Promise<LiveStrategy> {
-  const [info, reserve] = await Promise.all([
+  const [info, supplyRatePct] = await Promise.all([
     read<Record<string, unknown>>(YIELD_ADAPTER_ID, 'get_strategy_info'),
-    read<bigint>(YIELD_ADAPTER_ID, 'yield_reserve'),
+    fetchBlendSupplyRatePct().catch(() => null),
   ]);
   return {
-    apyBps: Number(info.apy_bps),
-    principalXlm: toXlm(info.principal),
-    reserveXlm: toXlm(reserve),
+    blendLive: info.blend_live === true,
+    unharvestedXlm: toXlm(info.accrued_yield),
+    supplyRatePct,
   };
 }
 
@@ -180,10 +217,12 @@ export async function fetchLiveSubAccount(muxId: string): Promise<LiveSubAccount
 const VAULT_ERRORS: Record<number, string> = {
   3: 'This wallet is not the owner of that account.',
   5: 'Enter an amount greater than zero.',
+  6: 'Account number 0 cannot be used. Create an address with its own number.',
   7: 'The vault is paused for deposits, sweeps and harvests. Withdrawals still work.',
   8: 'The safety check has stopped sweeps. Withdrawals still work.',
   9: 'The amount is more than the account holds.',
   10: 'The vault could not gather enough liquid funds for this withdrawal.',
+  14: 'This address already has an owner.',
 };
 
 function explainError(err: unknown): Error {
@@ -256,6 +295,16 @@ export async function submitDeposit(
     walletArg(wallet),
     Address.fromString(wAddress).toScVal(),
     amountArg(stroops)
+  );
+}
+
+/** Makes the connected wallet the owner of an account that nobody owns yet. */
+export async function submitClaim(wallet: WalletState, muxId: string): Promise<LiveTxResult> {
+  return signAndSubmit(
+    wallet,
+    'register_sub_account',
+    walletArg(wallet),
+    nativeToScVal(BigInt(muxId), { type: 'u64' })
   );
 }
 

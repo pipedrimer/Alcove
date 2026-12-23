@@ -123,7 +123,7 @@ const cctpInitiateSchema = z.object({
 });
 
 const oracleAttackSchema = z.object({
-  type: z.enum(['yieldblox_vwap', 'depeg', 'stale']),
+  type: z.enum(['price_spike', 'depeg', 'stale']),
 });
 
 const encodeInspectSchema = z.object({

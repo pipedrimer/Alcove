@@ -37,7 +37,7 @@ function liveStatus(
 ): Row['status'] {
   if (state === undefined) return { text: 'Reading…', tone: 'neutral' };
   if (state === null) return { text: 'Not readable', tone: 'gold' };
-  if (state.owner === null) return { text: 'No deposit yet', tone: 'neutral' };
+  if (state.owner === null) return { text: 'Not claimed', tone: 'gold' };
   if (state.owner === publicKey) return { text: 'Yours', tone: 'emerald' };
   return { text: 'Other owner', tone: 'neutral' };
 }
@@ -179,8 +179,9 @@ export function VirtualAccountFactoryView() {
       <PageHeader title="Accounts" mode={networkMode}>
         {isTestnet ? (
           <>
-            Create <WAddressTerm /> addresses that all lead to the same vault. Creating one is free
-            because nothing is sent to the network until the first deposit.
+            Create a <WAddressTerm /> address for each customer or invoice. Claim it, then share it:
+            payments to it are credited to your account. Creating one is free because nothing is
+            sent to the network until you claim it or someone pays.
           </>
         ) : (
           'Sample customers with sample balances. Deposit, withdraw and watch the shares change.'

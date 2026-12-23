@@ -46,6 +46,11 @@ const PROOF_COPY: Record<
   string,
   Pick<ProofTransaction, 'type' | 'title' | 'result'> & { muxId?: string }
 > = {
+  enable_blend: {
+    type: 'fund',
+    title: 'Blend lending switched on',
+    result: "The yield adapter was connected to Blend's Testnet pool before any deposit.",
+  },
   deposit_muxed: {
     type: 'deposit',
     title: `Deposit to the W... address of account #${DEMO_MUX_ID}`,
@@ -54,13 +59,31 @@ const PROOF_COPY: Record<
   },
   fund_yield_reserve: {
     type: 'fund',
-    title: 'Yield reserve funded',
-    result: 'The team put 50 XLM into the reserve that pays Testnet yield.',
+    title: 'Rounding reserve funded',
+    result: 'The team added 1 XLM. It covers rounding when money comes back from Blend.',
+  },
+  claim_account: {
+    type: 'claim',
+    title: 'Business claimed account #2001 before any payment',
+    result: 'It signed for the address first, so whoever pays it does not become the owner.',
+    muxId: '2001',
+  },
+  plain_transfer: {
+    type: 'transfer',
+    title: 'Customer paid #2001 with an ordinary XLM transfer',
+    result: 'The customer sent 20 XLM to the W... address and never called the vault.',
+    muxId: '2001',
+  },
+  credit_transfer: {
+    type: 'deposit',
+    title: 'The payment was credited to #2001',
+    result: 'The operator reported the transfer. The vault added it to the account the business owns.',
+    muxId: '2001',
   },
   harvest_yield: {
     type: 'harvest',
     title: 'Yield harvested',
-    result: 'One update to the share price credited every account.',
+    result: 'Real interest from the Blend test pool. One update to the share price credited every account.',
   },
   oracle_inject_divergence: {
     type: 'oracle_trip',
