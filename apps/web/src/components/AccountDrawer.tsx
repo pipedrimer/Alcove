@@ -1,20 +1,46 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { formatAddress, formatUsd, formatXlm } from '../lib/format';
 import { parseXlm, stroopsToDecimal } from '../lib/sorobanTestnet';
 import { accountValue } from '../store/sandbox';
 import { useTreasury } from '../store/treasuryStore';
 import type { SandboxAccount, TestnetAccount } from '../types/treasury';
+import { HoldList } from './Holds';
 import { Button, CopyChip, Drawer, Field, INPUT_CLASS, QrCode, SourceTag } from './ui/Primitives';
 
-type Action = 'deposit' | 'withdraw';
+type Action = 'deposit' | 'withdraw' | 'hold';
+
+const ACTION_LABELS: Record<Action, string> = {
+  deposit: 'Deposit',
+  hold: 'Order',
+  withdraw: 'Withdraw',
+};
+
+const HOLD_LENGTHS = [
+  { seconds: 600, label: '10 minutes' },
+  { seconds: 3_600, label: '1 hour' },
+  { seconds: 86_400, label: '1 day' },
+  { seconds: 604_800, label: '7 days' },
+];
 
 /** Left in the wallet for the account's minimum balance and network fees. */
 const WALLET_RESERVE_STROOPS = 20_000_000n;
 
-function ActionTabs({ action, onChange }: { action: Action; onChange: (a: Action) => void }) {
+function ActionTabs({
+  actions,
+  action,
+  onChange,
+}: {
+  actions: Action[];
+  action: Action;
+  onChange: (a: Action) => void;
+}) {
   return (
-    <div role="group" aria-label="Action" className="grid grid-cols-2 gap-1 rounded-lg bg-[#F3F2EE] p-1">
-      {(['deposit', 'withdraw'] as const).map((a) => (
+    <div
+      role="group"
+      aria-label="Action"
+      className="grid auto-cols-fr grid-flow-col gap-1 rounded-lg bg-[#F3F2EE] p-1"
+    >
+      {actions.map((a) => (
         <button
           key={a}
           type="button"
@@ -24,7 +50,7 @@ function ActionTabs({ action, onChange }: { action: Action; onChange: (a: Action
             action === a ? 'bg-white font-semibold shadow-xs' : 'font-medium text-[#5C5C58]'
           }`}
         >
-          {a === 'deposit' ? 'Deposit' : 'Withdraw'}
+          {ACTION_LABELS[a]}
         </button>
       ))}
     </div>
@@ -39,6 +65,7 @@ function AmountForm({
   submitLabel,
   busy,
   onSubmit,
+  children,
 }: {
   unit: string;
   presets: string[];
@@ -47,6 +74,7 @@ function AmountForm({
   submitLabel: string;
   busy: boolean;
   onSubmit: (raw: string) => Promise<boolean> | boolean;
+  children?: ReactNode;
 }) {
   const [raw, setRaw] = useState('');
   const error = raw === '' ? null : validate(raw);
@@ -86,6 +114,7 @@ function AmountForm({
           </Button>
         )}
       </div>
+      {children}
       <Button
         type="submit"
         variant="primary"
@@ -108,9 +137,11 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
     liveClaim,
     liveDeposit,
     liveWithdraw,
+    livePlaceHold,
     refreshLive,
   } = useTreasury();
   const [action, setAction] = useState<Action>('deposit');
+  const [holdSeconds, setHoldSeconds] = useState(HOLD_LENGTHS[1].seconds);
   const state = liveAccounts[account.muxId];
 
   if (state === undefined) return <p className="text-sm text-[#5C5C58]">Reading the account…</p>;
@@ -142,6 +173,22 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
               : formatAddress(state.owner, 5, 5)}
         </dd>
       </div>
+      {state.holds.length > 0 && (
+        <>
+          <div>
+            <dt className="text-xs text-[#5C5C58]">On hold for orders</dt>
+            <dd className="mt-1 text-sm font-semibold tabular-nums">
+              {formatXlm(Number(state.valueStroops - state.availableStroops) / 1e7)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-[#5C5C58]">Free to withdraw</dt>
+            <dd className="mt-1 text-sm font-semibold tabular-nums">
+              {formatXlm(Number(state.availableStroops) / 1e7)}
+            </dd>
+          </div>
+        </>
+      )}
     </dl>
   );
 
@@ -162,7 +209,8 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
   }
 
   const paysOther = state.owner !== null && !isOwner;
-  const current: Action = paysOther ? 'deposit' : action;
+  const actions: Action[] = isOwner ? ['deposit', 'hold', 'withdraw'] : ['deposit', 'withdraw'];
+  const current: Action = paysOther || !actions.includes(action) ? 'deposit' : action;
 
   const spendable =
     wallet.xlmBalance === null
@@ -172,8 +220,8 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
   const validate = (raw: string): string | null => {
     const stroops = parseXlm(raw);
     if (stroops === null) return 'Enter an amount above 0 with up to 7 decimals.';
-    if (current === 'withdraw' && stroops > state.valueStroops) {
-      return `The account holds ${stroopsToDecimal(state.valueStroops)} XLM.`;
+    if (current !== 'deposit' && stroops > state.availableStroops) {
+      return `${stroopsToDecimal(state.availableStroops)} XLM of this balance is free.`;
     }
     if (current === 'deposit' && spendable !== null && stroops > spendable) {
       return 'Your wallet does not have enough XLM. About 2 XLM must stay in it.';
@@ -208,16 +256,28 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
           you will not get the money back.
         </p>
       ) : (
-        <ActionTabs action={action} onChange={setAction} />
+        <ActionTabs actions={actions} action={current} onChange={setAction} />
       )}
-      {current === 'withdraw' && state.valueStroops === 0n ? (
-        <p className="text-sm text-[#5C5C58]">There is nothing to withdraw yet.</p>
+      {current === 'hold' && (
+        <p className="text-sm leading-relaxed text-[#5C5C58]">
+          Place an order at a demo shop. You approve the most it can collect for this order. It
+          cannot touch the rest of your balance.
+        </p>
+      )}
+      {current !== 'deposit' && state.availableStroops === 0n ? (
+        <p className="text-sm text-[#5C5C58]">
+          {state.valueStroops > 0n
+            ? 'Everything here is on hold for orders.'
+            : current === 'hold'
+              ? 'Deposit first, then place an order.'
+              : 'There is nothing to withdraw yet.'}
+        </p>
       ) : (
         <AmountForm
           key={current}
           unit="XLM"
           presets={current === 'deposit' ? ['5', '10', '25'] : []}
-          max={current === 'withdraw' ? stroopsToDecimal(state.valueStroops) : null}
+          max={current === 'withdraw' ? stroopsToDecimal(state.availableStroops) : null}
           validate={validate}
           busy={liveTxPending !== null}
           submitLabel={
@@ -227,20 +287,50 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
                 ? paysOther
                   ? 'Pay this account'
                   : 'Deposit'
-                : 'Withdraw to my wallet'
+                : current === 'hold'
+                  ? 'Approve this order'
+                  : 'Withdraw to my wallet'
           }
           onSubmit={(raw) => {
             const stroops = parseXlm(raw);
             if (stroops === null) return false;
-            return current === 'deposit'
-              ? liveDeposit(account, stroops)
-              : liveWithdraw(account, stroops);
+            if (current === 'deposit') return liveDeposit(account, stroops);
+            if (current === 'hold') return livePlaceHold(account, stroops, holdSeconds);
+            return liveWithdraw(account, stroops);
           }}
-        />
+        >
+          {current === 'hold' && (
+            <Field label="The approval ends after">
+              {(id) => (
+                <select
+                  id={id}
+                  value={holdSeconds}
+                  onChange={(e) => setHoldSeconds(Number(e.target.value))}
+                  className={INPUT_CLASS}
+                >
+                  {HOLD_LENGTHS.map((h) => (
+                    <option key={h.seconds} value={h.seconds}>
+                      {h.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+          )}
+        </AmountForm>
+      )}
+      {current === 'hold' && (
+        <p className="text-xs leading-relaxed text-[#6B6B66]">
+          You cannot cancel an approval yourself. It ends when the shop collects or cancels, or when
+          the time runs out. The contract does not check that anything was delivered.
+        </p>
       )}
       <p className="text-xs leading-relaxed text-[#6B6B66]">
         This sends a real Testnet transaction. The XLM has no money value.
       </p>
+      {isOwner && (
+        <HoldList account={account} holds={state.holds} valueStroops={state.valueStroops} />
+      )}
     </div>
   );
 }
@@ -276,7 +366,7 @@ function SandboxActions({ account }: { account: SandboxAccount }) {
           </dd>
         </div>
       </dl>
-      <ActionTabs action={action} onChange={setAction} />
+      <ActionTabs actions={['deposit', 'withdraw']} action={action} onChange={setAction} />
       <AmountForm
         key={action}
         unit="USD"

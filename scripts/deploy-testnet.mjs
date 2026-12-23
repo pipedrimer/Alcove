@@ -17,6 +17,7 @@
  *       - Set healthy SEP-40 demo feeds on `oracle_guard`
  *       - Deposit into `omnibus_vault` via CAP-0084 `W...` MuxedAddress (the depositor
  *         becomes the account owner; the vault auto-sweeps 90% into `yield_adapter`)
+ *       - Approve a hold for one order, then collect part of it as the platform
  *       - Claim an account, pay it from another wallet with a plain transfer, credit that transfer
  *       - Harvest the interest earned in the Blend pool
  *       - Feed diverging prices so `oracle_guard.check_safety` trips by itself
@@ -62,6 +63,8 @@ const REFLECTOR_STELLAR_DEX_ORACLE = 'CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQ
 
 /** Account used to show ownership: claimed first, then paid by someone else. */
 const CLAIMED_ACCOUNT_ID = '2001';
+/** The platform's order number in the recorded hold. */
+const DEMO_ORDER_ID = '5001';
 
 // ============================================================================
 // Pure-Node SEP-23 / CAP-0084 StrKey & Ed25519 Keypair Utilities
@@ -525,6 +528,9 @@ async function invokeContract(
     NETWORK_PASSPHRASE,
     '--send',
     send,
+    // Interest accrues every ledger, so a call can cost slightly more than its simulation did.
+    '--instruction-leeway',
+    '2000000',
     '--',
     fn,
     ...fnArgs,
@@ -1042,6 +1048,57 @@ async function main() {
       ledger: harvestRes.ledger,
       amountXlm: Number(harvestRes.stdout.replace(/\D/g, '') || 0) / 1e7,
       result: harvestRes.stdout,
+    });
+
+    // 7d2. The owner of the first account approves a hold for a platform. The platform collects
+    //      less than was approved, which frees the rest.
+    const holdRes = await invokeContract(cli.bin, {
+      contractId: vaultDeploy.contractId,
+      fn: 'place_hold',
+      fnArgs: [
+        '--muxed_id', opts.subAccountId,
+        '--owner', depositor.publicKey,
+        '--platform', deployer.publicKey,
+        '--order_id', DEMO_ORDER_ID,
+        '--amount', '300000000',
+        '--expires_at', String(Math.floor(Date.now() / 1000) + 86_400),
+      ],
+      signer: depositor,
+      label: 'Owner approves a hold of 30 XLM for one order',
+    });
+    recordTx(transactions, {
+      step: 'place_hold',
+      label: `Owner approves a hold of 30 XLM for order ${DEMO_ORDER_ID}`,
+      contract: 'omnibusVault',
+      fn: 'place_hold',
+      txHash: holdRes.txHash,
+      ledger: holdRes.ledger,
+      amountXlm: 30,
+      result: holdRes.stdout,
+    });
+
+    const collectRes = await invokeContract(cli.bin, {
+      contractId: vaultDeploy.contractId,
+      fn: 'collect_hold',
+      fnArgs: [
+        '--platform', deployer.publicKey,
+        '--muxed_id', opts.subAccountId,
+        '--order_id', DEMO_ORDER_ID,
+        '--amount', '200000000',
+        '--recipient', deployer.publicKey,
+      ],
+      signer: deployer,
+      label: 'Platform collects 20 XLM of the hold',
+    });
+    recordTx(transactions, {
+      step: 'collect_hold',
+      label: 'Platform collects 20 XLM of the 30 XLM hold; 10 XLM is free again',
+      contract: 'omnibusVault',
+      fn: 'collect_hold',
+      txHash: collectRes.txHash,
+      ledger: collectRes.ledger,
+      amountXlm: 20,
+      result: collectRes.stdout,
     });
 
     // 7e. Feed diverging prices and let check_safety() trip the breaker by itself

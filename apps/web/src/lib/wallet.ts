@@ -6,6 +6,7 @@ import type { WalletProvider, WalletState } from '../types/treasury';
  * owner of an account can still withdraw after closing the tab.
  */
 const BROWSER_WALLET_KEY = 'alcove_testnet_burner_secret_v1';
+const DEMO_SHOP_KEY = 'alcove_testnet_demo_shop_secret_v1';
 const LAST_PROVIDER_KEY = 'alcove_last_wallet_v1';
 const HORIZON_TESTNET = 'https://horizon-testnet.stellar.org';
 
@@ -38,8 +39,8 @@ function writeStorage(key: string, value: string | null): boolean {
   }
 }
 
-function loadBrowserKeypair(): Keypair | null {
-  const secret = readStorage(BROWSER_WALLET_KEY);
+function loadBrowserKeypair(storageKey = BROWSER_WALLET_KEY): Keypair | null {
+  const secret = readStorage(storageKey);
   if (!secret) return null;
   try {
     return Keypair.fromSecret(secret);
@@ -99,6 +100,13 @@ export async function detectVarialExtension(): Promise<boolean> {
   }
 }
 
+async function fundWithFriendbot(publicKey: string): Promise<void> {
+  const res = await fetch(`https://friendbot.stellar.org?addr=${encodeURIComponent(publicKey)}`);
+  if (!res.ok) {
+    throw new Error(`Friendbot could not fund the wallet (HTTP ${res.status}). Try again shortly.`);
+  }
+}
+
 async function connectBrowserWallet(): Promise<Partial<WalletState>> {
   let keypair = loadBrowserKeypair();
   if (!keypair) {
@@ -110,10 +118,7 @@ async function connectBrowserWallet(): Promise<Partial<WalletState>> {
   const publicKey = keypair.publicKey();
   let xlmBalance = await fetchXlmBalance(publicKey);
   if (xlmBalance === 0) {
-    const res = await fetch(`https://friendbot.stellar.org?addr=${encodeURIComponent(publicKey)}`);
-    if (!res.ok) {
-      throw new Error(`Friendbot could not fund the wallet (HTTP ${res.status}). Try again shortly.`);
-    }
+    await fundWithFriendbot(publicKey);
     xlmBalance = await fetchXlmBalance(publicKey);
   }
   return { connected: true, provider: 'testnet-burner', publicKey, xlmBalance };
@@ -187,4 +192,25 @@ export function getBrowserWalletKeypair(): Keypair {
   const keypair = loadBrowserKeypair();
   if (!keypair) throw new Error('The browser wallet key is missing. Connect the wallet again.');
   return keypair;
+}
+
+/** Address of this browser's demo shop, or null if the visitor has not placed an order yet. */
+export function demoShopAddress(): string | null {
+  return loadBrowserKeypair(DEMO_SHOP_KEY)?.publicKey() ?? null;
+}
+
+/**
+ * The demo shop is a second Testnet wallet in this browser, so that one visitor can play both
+ * the customer and the platform. It is funded because it pays its own network fees.
+ */
+export async function getDemoShop(): Promise<Keypair> {
+  let shop = loadBrowserKeypair(DEMO_SHOP_KEY);
+  if (!shop) {
+    shop = Keypair.random();
+    if (!writeStorage(DEMO_SHOP_KEY, shop.secret())) {
+      throw new Error('This browser blocks local storage, so the demo shop could not be created.');
+    }
+  }
+  if ((await fetchXlmBalance(shop.publicKey())) === 0) await fundWithFriendbot(shop.publicKey());
+  return shop;
 }

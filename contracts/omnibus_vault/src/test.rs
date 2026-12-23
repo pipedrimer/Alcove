@@ -4,7 +4,7 @@ extern crate std;
 
 use soroban_sdk::{
     contract, contractimpl, contracttype, symbol_short,
-    testutils::{storage::Instance as _, Address as _, MockAuth, MockAuthInvoke, MuxedAddress as _},
+    testutils::{storage::Instance as _, Address as _, Ledger as _, MockAuth, MockAuthInvoke, MuxedAddress as _},
     token::{Client as TokenClient, StellarAssetClient},
     Address, BytesN, Env, IntoVal, MuxedAddress,
 };
@@ -12,7 +12,7 @@ use soroban_sdk::{
 use crate::{
     interfaces::SafetyReport,
     math::{mul_div_ceil, mul_div_floor},
-    types::{Error, RAY},
+    types::{Error, MAX_HOLD_SECS, MAX_OPEN_HOLDS, RAY},
     OmnibusVault, OmnibusVaultClient,
 };
 
@@ -852,4 +852,220 @@ fn test_vault_state_does_not_grow_with_the_number_of_accounts() {
     fx.env.as_contract(&fx.vault_id, || {
         assert_eq!(fx.env.storage().instance().all().len(), 2);
     });
+}
+
+// =============================================================================
+// Holds
+// =============================================================================
+
+/// An owner with 100 USDC in account 7, plus a shop.
+fn setup_hold_fixture() -> (VaultFixture<'static>, Address, Address) {
+    let fx = setup_fixture();
+    fx.env.ledger().set_timestamp(1_800_000_000);
+    let owner = Address::generate(&fx.env);
+    let shop = Address::generate(&fx.env);
+    fx.token_admin.mint(&owner, &(100 * USDC));
+    fx.vault.deposit_for_id(&owner, &7, &(100 * USDC));
+    (fx, owner, shop)
+}
+
+#[test]
+fn test_hold_reserves_only_the_approved_amount() {
+    let (fx, owner, shop) = setup_hold_fixture();
+    let soon = fx.env.ledger().timestamp() + 3_600;
+    fx.vault.place_hold(&7, &owner, &shop, &1, &(30 * USDC), &soon);
+
+    assert_eq!(fx.vault.get_holds(&7).len(), 1);
+    assert_eq!(fx.vault.get_available(&7), 70 * USDC);
+    assert_eq!(fx.vault.get_sub_account_value(&7), 100 * USDC);
+    assert_eq!(
+        fx.vault.try_withdraw(&7, &owner, &(70 * USDC + 1), &owner),
+        Err(Ok(Error::FundsOnHold))
+    );
+    fx.vault.withdraw(&7, &owner, &(70 * USDC), &owner);
+    assert_eq!(fx.token.balance(&owner), 70 * USDC);
+
+    // The shop can still be paid in full, and only once
+    assert_eq!(
+        fx.vault.collect_hold(&shop, &7, &1, &(30 * USDC), &shop),
+        30 * USDC
+    );
+    assert_eq!(fx.token.balance(&shop), 30 * USDC);
+    assert_eq!(
+        fx.vault.try_collect_hold(&shop, &7, &1, &1, &shop),
+        Err(Ok(Error::HoldNotFound))
+    );
+}
+
+#[test]
+fn test_platform_cannot_take_more_than_the_hold() {
+    let (fx, owner, shop) = setup_hold_fixture();
+    let soon = fx.env.ledger().timestamp() + 3_600;
+    assert_eq!(
+        fx.vault.try_collect_hold(&shop, &7, &1, &(1 * USDC), &shop),
+        Err(Ok(Error::HoldNotFound))
+    );
+    fx.vault.place_hold(&7, &owner, &shop, &1, &(30 * USDC), &soon);
+
+    for wrong in [0, -1, 30 * USDC + 1] {
+        assert_eq!(
+            fx.vault.try_collect_hold(&shop, &7, &1, &wrong, &shop),
+            Err(Ok(Error::InvalidAmount))
+        );
+    }
+    // Another platform cannot use this hold
+    let other = Address::generate(&fx.env);
+    assert_eq!(
+        fx.vault.try_collect_hold(&other, &7, &1, &(1 * USDC), &other),
+        Err(Ok(Error::HoldNotFound))
+    );
+    // The shop cannot withdraw like an owner
+    assert_eq!(
+        fx.vault.try_withdraw(&7, &shop, &(1 * USDC), &shop),
+        Err(Ok(Error::Unauthorized))
+    );
+
+    // A failed attempt leaves the hold in place; a smaller collection frees the rest
+    fx.vault.collect_hold(&shop, &7, &1, &(20 * USDC), &shop);
+    assert_eq!(fx.token.balance(&shop), 20 * USDC);
+    assert_eq!(fx.vault.get_available(&7), 80 * USDC);
+}
+
+#[test]
+fn test_hold_ends_by_itself_when_it_expires() {
+    let (fx, owner, shop) = setup_hold_fixture();
+    let expires_at = fx.env.ledger().timestamp() + 3_600;
+    fx.vault
+        .place_hold(&7, &owner, &shop, &1, &(100 * USDC), &expires_at);
+    fx.env.ledger().set_timestamp(expires_at - 1);
+    assert_eq!(
+        fx.vault.try_withdraw(&7, &owner, &(1 * USDC), &owner),
+        Err(Ok(Error::FundsOnHold))
+    );
+
+    fx.env.ledger().set_timestamp(expires_at);
+    assert_eq!(
+        fx.vault.try_collect_hold(&shop, &7, &1, &(1 * USDC), &shop),
+        Err(Ok(Error::HoldNotFound))
+    );
+    assert_eq!(fx.vault.get_holds(&7).len(), 0);
+    fx.vault.withdraw(&7, &owner, &(100 * USDC), &owner);
+    assert_eq!(fx.token.balance(&owner), 100 * USDC);
+}
+
+#[test]
+fn test_platform_can_release_a_hold_early() {
+    let (fx, owner, shop) = setup_hold_fixture();
+    let soon = fx.env.ledger().timestamp() + 3_600;
+    fx.vault.place_hold(&7, &owner, &shop, &1, &(60 * USDC), &soon);
+    assert_eq!(
+        fx.vault.try_release_hold(&owner, &7, &1),
+        Err(Ok(Error::HoldNotFound))
+    );
+    fx.vault.release_hold(&shop, &7, &1);
+    assert_eq!(fx.vault.get_available(&7), 100 * USDC);
+    // The same order can be approved again
+    fx.vault.place_hold(&7, &owner, &shop, &1, &(10 * USDC), &soon);
+    assert_eq!(fx.vault.get_available(&7), 90 * USDC);
+}
+
+#[test]
+fn test_hold_limits() {
+    let (fx, owner, shop) = setup_hold_fixture();
+    let now = fx.env.ledger().timestamp();
+    let soon = now + 3_600;
+    let place = |who: &Address, order: u64, amount: i128, at: u64| {
+        fx.vault.try_place_hold(&7, who, &shop, &order, &amount, &at)
+    };
+    assert_eq!(place(&shop, 1, USDC, soon), Err(Ok(Error::Unauthorized)));
+    assert_eq!(place(&owner, 1, 0, soon), Err(Ok(Error::InvalidAmount)));
+    assert_eq!(place(&owner, 1, USDC, now), Err(Ok(Error::InvalidHold)));
+    assert_eq!(
+        place(&owner, 1, USDC, now + MAX_HOLD_SECS + 1),
+        Err(Ok(Error::InvalidHold))
+    );
+    assert_eq!(
+        place(&owner, 1, 100 * USDC + 1, soon),
+        Err(Ok(Error::InsufficientBalance))
+    );
+
+    // Holds add up and can never exceed the balance
+    assert_eq!(place(&owner, 1, 95 * USDC, soon), Ok(Ok(())));
+    assert_eq!(place(&owner, 1, USDC, soon), Err(Ok(Error::InvalidHold)));
+    assert_eq!(
+        place(&owner, 2, 6 * USDC, soon),
+        Err(Ok(Error::InsufficientBalance))
+    );
+    fx.vault.release_hold(&shop, &7, &1);
+
+    for order in 0..MAX_OPEN_HOLDS as u64 {
+        assert_eq!(place(&owner, order, USDC, soon), Ok(Ok(())));
+    }
+    assert_eq!(place(&owner, 99, USDC, soon), Err(Ok(Error::TooManyHolds)));
+    // Expired holds make room without anyone cleaning up
+    fx.env.ledger().set_timestamp(soon);
+    assert_eq!(place(&owner, 99, USDC, soon + 60), Ok(Ok(())));
+    assert_eq!(fx.vault.get_holds(&7).len(), 1);
+}
+
+#[test]
+fn test_holds_earn_yield_and_can_be_collected_while_paused_or_tripped() {
+    let (fx, owner, shop) = setup_hold_fixture();
+    let soon = fx.env.ledger().timestamp() + 3_600;
+    fx.vault.place_hold(&7, &owner, &shop, &1, &(100 * USDC), &soon);
+    fx.token_admin.mint(&fx.adapter_id, &(10 * USDC));
+    fx.adapter.accrue_yield(&(10 * USDC));
+    fx.vault.harvest_yield();
+    // The yield on the held money belongs to the owner and is free
+    assert_eq!(fx.vault.get_available(&7), 10 * USDC);
+
+    fx.vault.set_paused(&true);
+    fx.oracle.set_safe(&false);
+    fx.vault.collect_hold(&shop, &7, &1, &(100 * USDC), &shop);
+    assert_eq!(fx.token.balance(&shop), 100 * USDC);
+    fx.vault.withdraw(&7, &owner, &(10 * USDC), &owner);
+    assert_eq!(fx.token.balance(&fx.vault_id), 0);
+}
+
+#[test]
+fn test_rounding_cannot_block_a_collection() {
+    let (fx, owner, shop) = setup_hold_fixture();
+    let soon = fx.env.ledger().timestamp() + 3_600;
+    // An uneven share price makes withdrawals round
+    let other = Address::generate(&fx.env);
+    fx.token_admin.mint(&other, &(33 * USDC));
+    fx.vault.deposit_for_id(&other, &8, &(33 * USDC));
+    fx.token_admin.mint(&fx.adapter_id, &7_777_777);
+    fx.adapter.accrue_yield(&7_777_777);
+    fx.vault.harvest_yield();
+
+    let hold = 30 * USDC + 1;
+    fx.vault.place_hold(&7, &owner, &shop, &1, &hold, &soon);
+    for _ in 0..20 {
+        fx.vault.withdraw(&7, &owner, &1_234_567, &owner);
+    }
+    let rest = fx.vault.get_available(&7);
+    fx.vault.withdraw(&7, &owner, &rest, &owner);
+    let paid = fx.vault.collect_hold(&shop, &7, &1, &hold, &shop);
+    assert!(paid == hold || paid == hold - 1, "paid {paid} of {hold}");
+}
+
+#[test]
+fn test_only_the_right_signatures_move_held_money() {
+    let (fx, owner, shop) = setup_hold_fixture();
+    let soon = fx.env.ledger().timestamp() + 3_600;
+    fx.vault.place_hold(&7, &owner, &shop, &1, &(30 * USDC), &soon);
+
+    // Nobody signs: neither a new hold nor a collection goes through
+    fx.env.set_auths(&[]);
+    assert!(fx
+        .vault
+        .try_place_hold(&7, &owner, &shop, &2, &(1 * USDC), &soon)
+        .is_err());
+    assert!(fx
+        .vault
+        .try_collect_hold(&shop, &7, &1, &(1 * USDC), &shop)
+        .is_err());
+    assert!(fx.vault.try_release_hold(&shop, &7, &1).is_err());
+    assert_eq!(fx.vault.get_available(&7), 70 * USDC);
 }

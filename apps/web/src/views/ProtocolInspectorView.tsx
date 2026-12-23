@@ -285,8 +285,25 @@ export function ProtocolInspectorView() {
         <h2 className="text-base font-semibold">What you still have to trust</h2>
         <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-[#5C5C58]">
           <li>
-            Only the owner of an account can withdraw from it. The contract gives the team no way to
-            take the money, change an owner or replace the other two contracts.
+            Only the owner of an account can withdraw from it. The one exception is an amount the
+            owner approved for an order: the platform they named can collect up to that amount, once,
+            before the approval ends.
+          </li>
+          <li>
+            The contract does not check delivery. A platform could collect an approved amount and not
+            deliver, and there is no dispute process.
+          </li>
+          <li>
+            An owner cannot cancel an approval early. It ends when the platform collects or cancels
+            it, or at the time the owner set, which is at most 30 days away.
+          </li>
+          <li>
+            A hacked website could still ask a customer to sign something wrong. Check what your
+            wallet shows before you sign.
+          </li>
+          <li>
+            The contract gives our team no way to take the money, change an owner or replace the
+            other two contracts.
           </li>
           <li>The admin can pause deposits, sweeps and harvests, but not withdrawals.</li>
           <li>

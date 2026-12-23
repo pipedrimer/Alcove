@@ -85,6 +85,18 @@ const PROOF_COPY: Record<
     title: 'Yield harvested',
     result: 'Real interest from the Blend test pool. One update to the share price credited every account.',
   },
+  place_hold: {
+    type: 'hold',
+    title: `The owner of #${DEMO_MUX_ID} approved up to 30 XLM for one order`,
+    result: 'Those 30 XLM were locked for that order. The rest of the balance stayed free to withdraw.',
+    muxId: DEMO_MUX_ID,
+  },
+  collect_hold: {
+    type: 'collect',
+    title: 'The platform collected 20 of the 30 XLM',
+    result: 'It took what the order came to. The other 10 XLM became free again.',
+    muxId: DEMO_MUX_ID,
+  },
   oracle_inject_divergence: {
     type: 'oracle_trip',
     title: 'Test price spike written to one feed',

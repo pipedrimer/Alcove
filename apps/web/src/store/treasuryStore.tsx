@@ -28,6 +28,7 @@ import {
   DISCONNECTED_WALLET,
   fetchXlmBalance,
   forgetWalletConnection,
+  getDemoShop,
   restoreBrowserWallet,
 } from '../lib/wallet';
 import {
@@ -38,10 +39,14 @@ import {
   fetchLiveVaultMetrics,
   stroopsToDecimal,
   submitClaim,
+  submitCollectHold,
   submitDeposit,
   submitHarvest,
+  submitPlaceHold,
+  submitReleaseHold,
   submitSweep,
   submitWithdraw,
+  type LiveHold,
   type LiveOracleReport,
   type LiveStrategy,
   type LiveSubAccount,
@@ -76,7 +81,7 @@ export interface LiveState {
   strategy: LiveStrategy | null;
 }
 
-export type LiveAction = 'claim' | 'deposit' | 'withdraw' | 'sweep' | 'harvest';
+export type LiveAction = 'claim' | 'hold' | 'collect' | 'release' | 'deposit' | 'withdraw' | 'sweep' | 'harvest';
 
 interface TreasuryStore {
   activeView: NavViewId;
@@ -103,6 +108,11 @@ interface TreasuryStore {
   liveClaim: (account: TestnetAccount) => Promise<boolean>;
   liveDeposit: (account: TestnetAccount, stroops: bigint) => Promise<boolean>;
   liveWithdraw: (account: TestnetAccount, stroops: bigint) => Promise<boolean>;
+  /** Approves up to `stroops` for one order at the demo shop. */
+  livePlaceHold: (account: TestnetAccount, stroops: bigint, seconds: number) => Promise<boolean>;
+  /** These two act as the demo shop. */
+  liveCollectHold: (account: TestnetAccount, hold: LiveHold, stroops: bigint) => Promise<boolean>;
+  liveReleaseHold: (account: TestnetAccount, hold: LiveHold) => Promise<boolean>;
   liveSweep: () => Promise<boolean>;
   liveHarvest: () => Promise<boolean>;
 
@@ -427,6 +437,52 @@ export function TreasuryProvider({ children }: { children: ReactNode }) {
     [runLive, wallet]
   );
 
+  const livePlaceHold = useCallback(
+    (account: TestnetAccount, stroops: bigint, seconds: number) => {
+      const orderId = String(1000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9_000_000));
+      return runLive(
+        'hold',
+        {
+          type: 'hold',
+          title: `Hold for order ${orderId}`,
+          muxId: account.muxId,
+          amountXlm: Number(stroopsToDecimal(stroops)),
+        },
+        async () => {
+          const shop = await getDemoShop();
+          const expiresAt = Math.floor(Date.now() / 1000) + seconds;
+          return submitPlaceHold(wallet, account.muxId, shop.publicKey(), orderId, stroops, expiresAt);
+        }
+      );
+    },
+    [runLive, wallet]
+  );
+
+  const liveCollectHold = useCallback(
+    (account: TestnetAccount, hold: LiveHold, stroops: bigint) =>
+      runLive(
+        'collect',
+        {
+          type: 'collect',
+          title: `Shop collection for order ${hold.orderId}`,
+          muxId: account.muxId,
+          amountXlm: Number(stroopsToDecimal(stroops)),
+        },
+        async () => submitCollectHold(await getDemoShop(), account.muxId, hold.orderId, stroops)
+      ),
+    [runLive]
+  );
+
+  const liveReleaseHold = useCallback(
+    (account: TestnetAccount, hold: LiveHold) =>
+      runLive(
+        'release',
+        { type: 'release', title: `Cancellation of order ${hold.orderId}`, muxId: account.muxId },
+        async () => submitReleaseHold(await getDemoShop(), account.muxId, hold.orderId)
+      ),
+    [runLive]
+  );
+
   const liveSweep = useCallback(
     () => runLive('sweep', { type: 'sweep', title: 'Sweep' }, () => submitSweep(wallet)),
     [runLive, wallet]
@@ -494,6 +550,9 @@ export function TreasuryProvider({ children }: { children: ReactNode }) {
     liveClaim,
     liveDeposit,
     liveWithdraw,
+    livePlaceHold,
+    liveCollectHold,
+    liveReleaseHold,
     liveSweep,
     liveHarvest,
     sandbox,

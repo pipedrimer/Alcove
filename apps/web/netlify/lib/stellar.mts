@@ -48,6 +48,12 @@ export async function readContract(
   return scValToNative(sim.result.retval);
 }
 
+/**
+ * Interest accrues every ledger, so a call can cost slightly more when it runs than when it was
+ * simulated. Without this margin such a call fails with ResourceLimitExceeded.
+ */
+const INSTRUCTION_MARGIN = { cpuInstructions: 2_000_000 };
+
 /** Signs and sends one contract call, then waits until Testnet confirms it. */
 export async function sendContractCall(
   server: rpc.Server,
@@ -64,7 +70,9 @@ export async function sendContractCall(
     .addOperation(new Contract(contractId).call(method, ...args))
     .setTimeout(30)
     .build();
-  const prepared = await server.prepareTransaction(built);
+  const sim = await server.simulateTransaction(built, INSTRUCTION_MARGIN, undefined, true);
+  if (rpc.Api.isSimulationError(sim)) throw new Error(`${method}() failed: ${sim.error}`);
+  const prepared = rpc.assembleTransaction(built, sim).build();
   prepared.sign(keypair);
   const sent = await server.sendTransaction(prepared);
   if (sent.status !== 'PENDING' && sent.status !== 'DUPLICATE') {

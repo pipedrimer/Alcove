@@ -16,7 +16,7 @@ alcove/
 │   └── deployments.json               # Contract IDs, WASM hashes, recorded transactions; read by the web app, API and keeper
 ├── scripts/
 │   ├── demo.ps1 / demo.sh             # Start API (:4001) and web (:5173)
-│   ├── verify-testnet.mjs             # On-chain verifier, 26 checks, no keys or npm packages
+│   ├── verify-testnet.mjs             # On-chain verifier, 28 checks, no keys or npm packages
 │   └── deploy-testnet.mjs             # Fund, deploy, initialize, record the proof transactions
 ├── contracts/
 │   ├── omnibus_vault/src/             # lib.rs, types.rs, events.rs, interfaces.rs, math.rs, test.rs
@@ -39,11 +39,11 @@ alcove/
         │       ├── oracle-keeper.mts  # Every 30 min: USDC prices into OracleGuard, then harvest
         │       └── credit-transfers.mts # Every 5 min: credits plain transfers as the vault operator
         └── src/
-            ├── components/            # Layout, AccountDrawer, ActivityList, MoneyFlow, ui/Primitives
+            ├── components/            # Layout, AccountDrawer, Holds, ActivityList, MoneyFlow, ui/Primitives
             ├── lib/
             │   ├── deployment.ts      # Typed access to config/deployments.json
             │   ├── sorobanTestnet.ts  # Contract reads and signed transactions
-            │   ├── wallet.ts          # Varial wallet and Friendbot-funded browser wallet
+            │   ├── wallet.ts          # Varial wallet, Friendbot-funded browser wallet, demo shop wallet
             │   ├── cctp.ts            # Circle forwarder hookData
             │   ├── safety.ts          # Text for safety-check reasons
             │   └── muxedAddress.ts    # CAP-0084 helper
@@ -60,14 +60,15 @@ alcove/
 
 Any modification to contracts, API, or UI **must preserve** these invariants:
 
-1. **Withdrawals Never Lock:** `OmnibusVault::withdraw` needs the signature of the account owner, and nothing else. It MUST work while `OracleGuard` is tripped, unavailable, or the vault is paused. The safety check gates **sweeps to yield only**.
+1. **Withdrawals Never Lock:** `OmnibusVault::withdraw` needs the signature of the account owner, and nothing else. Only amounts the owner put on hold are left out. It MUST work while `OracleGuard` is tripped, unavailable, or the vault is paused. The safety check gates **sweeps to yield only**.
 2. **O(1) Share Accounting:** `harvest_yield` updates one global share price (`i128`, `10^18` ray). Never add loops over sub-accounts, or a stored list of them, to deposit, sweep, harvest or withdraw.
 3. **CAP-0084 Wire Format:** Muxed contract addresses use prefix `W` (`version byte = 22 << 3 = 0xB0`), followed by 32-byte contract hash, 8-byte big-endian `u64` muxed ID, and 2-byte little-endian CRC16-XModem checksum (43 raw bytes → 69 Base32 chars). Always validate byte-for-byte parity against `@stellar/stellar-sdk@17.5.0`.
 4. **Label Simulated Data:** Anything not read from or sent to Testnet must be labelled as simulated and must never show a transaction hash or explorer link.
 5. **Yield Must Be Backed:** `YieldAdapter` pays yield only from interest its Blend position has earned, or from its reserve in fixed-rate mode. Never from principal.
-6. **No Admin Access To Customer Money:** Never add a way for the admin or operator to withdraw from an account, change its owner, or replace the guard or adapter contract.
+6. **No Admin Access To Customer Money:** Never add a way for the admin or operator to withdraw from an account, place or collect a hold on it, change its owner, or replace the guard or adapter contract.
 7. **Plain Transfers Are Credited Once:** `credit_transfer` is keyed by transaction hash and the event index from the RPC event ID (`Number(id.split('-')[1])` of the `transfer` event, not the `fee` event), and never credits more than the vault's unallocated balance. The functions share one signing key, so their schedules must not overlap.
-8. **Protocol 30 Toolchain Target:** All Soroban contracts target **`wasm32v1-none`** with **`soroban-sdk = "30.1.0"`** and **Stellar CLI `30.1.0`**.
+8. **Holds Take Only What Was Approved:** Only the owner can place a hold. Only the platform it names can collect it, once, up to its amount and before `expires_at`. The unused part and expired holds become free without a transaction. An account has at most 10 open holds of at most 30 days each, so the loop over them is bounded. Holds must stay collectable while the vault is paused or the breaker is tripped.
+9. **Protocol 30 Toolchain Target:** All Soroban contracts target **`wasm32v1-none`** with **`soroban-sdk = "30.1.0"`** and **Stellar CLI `30.1.0`**.
 
 ---
 
@@ -87,7 +88,7 @@ Any modification to contracts, API, or UI **must preserve** these invariants:
 # Optional: ./scripts/demo.sh --skip-install
 ```
 
-### On-Chain Verification (26 Checks, No Keys)
+### On-Chain Verification (28 Checks, No Keys)
 
 ```bash
 node scripts/verify-testnet.mjs
@@ -95,7 +96,7 @@ node scripts/verify-testnet.mjs
 
 ### Soroban Smart Contracts (`soroban-sdk 30.1.0`, `wasm32v1-none`)
 
-**Run all 38 contract tests from the workspace root:**
+**Run all 46 contract tests from the workspace root:**
 ```bash
 cargo test --workspace
 ```
@@ -168,15 +169,15 @@ curl -s http://localhost:4001/api/health
 All commands below use `--send no` (read-only simulation against live Testnet RPC) and require **no secret keys**. Live hosted frontend: **https://usealcove.netlify.app**.
 
 ### Deployed Testnet Contract IDs
-- **`OmnibusVault`:** `CCYPDX5XOYMJIMK5MQJUCF774BRQ7YC53X7YIMPGVGBAJ7SEHTVKVLXY`
-- **`OracleGuard`:** `CAEV527FJRUAVOPOBMHFBDEH5GGOQ77DQ76M6KTGSTHOXTYRRGFY25V5`
-- **`YieldAdapter`:** `CBOCVOTZBZCLEXFW6D53FSDTA5IUANXDMQLEUVJCQD3RR4MLGTTS5PLD`
-- **`W...` address of account `#1001`:** `WCYPDX5XOYMJIMK5MQJUCF774BRQ7YC53X7YIMPGVGBAJ7SEHTVKUAAAAAAAAAAD5EVQQ`
+- **`OmnibusVault`:** `CAPTZYGVAVXPWTUVGKBW3PURHQRUBZGMH4SWFXG6ZCG52ENOET3WGB62`
+- **`OracleGuard`:** `CBFP3PFOVFVVQO7YWIKEXIA5JQADAHLU4TXI3EWBZ6VH2QVYRSECWGXE`
+- **`YieldAdapter`:** `CDBDJWXFCL2KSOXYDZTDU5HNSEF5C5CMHFAAHYYIKLNBHP5Y5E4QZI74`
+- **`W...` address of account `#1001`:** `WAPTZYGVAVXPWTUVGKBW3PURHQRUBZGMH4SWFXG6ZCG52ENOET3WGAAAAAAAAAAD5ETBE`
 
 ### 1. Read Live `OmnibusVault` Metrics (`share_price_ray`, TVL, Oracle State)
 ```bash
 stellar contract invoke \
-  --id CCYPDX5XOYMJIMK5MQJUCF774BRQ7YC53X7YIMPGVGBAJ7SEHTVKVLXY \
+  --id CAPTZYGVAVXPWTUVGKBW3PURHQRUBZGMH4SWFXG6ZCG52ENOET3WGB62 \
   --rpc-url https://soroban-testnet.stellar.org \
   --network-passphrase "Test SDF Network ; September 2015" \
   --source-account GBY5Z3LDONXR3WST6ORWFY4FE6YME7SI5PQRWUBIRG5QJZZZMTMXTJQN \
@@ -187,7 +188,7 @@ stellar contract invoke \
 ### 2. Inspect Live CAP-0084 Sub-Account `#1001` Balance & Shares
 ```bash
 stellar contract invoke \
-  --id CCYPDX5XOYMJIMK5MQJUCF774BRQ7YC53X7YIMPGVGBAJ7SEHTVKVLXY \
+  --id CAPTZYGVAVXPWTUVGKBW3PURHQRUBZGMH4SWFXG6ZCG52ENOET3WGB62 \
   --rpc-url https://soroban-testnet.stellar.org \
   --network-passphrase "Test SDF Network ; September 2015" \
   --source-account GBY5Z3LDONXR3WST6ORWFY4FE6YME7SI5PQRWUBIRG5QJZZZMTMXTJQN \
@@ -198,7 +199,7 @@ stellar contract invoke \
 ### 3. Check Live `OracleGuard` Safety Report
 ```bash
 stellar contract invoke \
-  --id CAEV527FJRUAVOPOBMHFBDEH5GGOQ77DQ76M6KTGSTHOXTYRRGFY25V5 \
+  --id CBFP3PFOVFVVQO7YWIKEXIA5JQADAHLU4TXI3EWBZ6VH2QVYRSECWGXE \
   --rpc-url https://soroban-testnet.stellar.org \
   --network-passphrase "Test SDF Network ; September 2015" \
   --source-account GBY5Z3LDONXR3WST6ORWFY4FE6YME7SI5PQRWUBIRG5QJZZZMTMXTJQN \
@@ -209,7 +210,7 @@ stellar contract invoke \
 ### 4. Inspect Live `YieldAdapter` Strategy & Reserve State
 ```bash
 stellar contract invoke \
-  --id CBOCVOTZBZCLEXFW6D53FSDTA5IUANXDMQLEUVJCQD3RR4MLGTTS5PLD \
+  --id CDBDJWXFCL2KSOXYDZTDU5HNSEF5C5CMHFAAHYYIKLNBHP5Y5E4QZI74 \
   --rpc-url https://soroban-testnet.stellar.org \
   --network-passphrase "Test SDF Network ; September 2015" \
   --source-account GBY5Z3LDONXR3WST6ORWFY4FE6YME7SI5PQRWUBIRG5QJZZZMTMXTJQN \

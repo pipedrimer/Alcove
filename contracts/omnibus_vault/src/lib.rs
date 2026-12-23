@@ -20,6 +20,10 @@
 //! - **No admin access to accounts**:
 //!   Only an account's owner can withdraw, owners cannot be reassigned, and the asset,
 //!   yield adapter and oracle guard cannot be replaced.
+//! - **Holds (`place_hold`, `collect_hold`)**:
+//!   An owner can approve an amount for one order at one platform. Only that platform can
+//!   collect it, once and never more. The hold ends by itself when it expires, and the rest of
+//!   the balance stays withdrawable the whole time.
 //! - **Oracle Circuit Breaker with Unconditional Exit Hatch**:
 //!   If `oracle_guard.check_safety(&asset)` returns `false`, `sweep_to_yield`
 //!   halts with `Error::OracleCircuitBreakerTripped` and auto-sweeps keep funds
@@ -33,13 +37,13 @@ pub mod types;
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contractimpl, symbol_short, token, vec, Address, BytesN, Env, IntoVal, MuxedAddress,
-    Symbol,
+    Symbol, Vec,
 };
 
 use crate::{
     events::{
         AutoSweepSkippedEvent, CctpSettledEvent, DepositMuxedEvent, DirectMuxedReconciledEvent,
-        SubAccountOwnerUpdatedEvent, SweepToYieldEvent, VaultConfigUpdatedEvent, WithdrawEvent,
+        HoldCollectedEvent, HoldPlacedEvent, HoldReleasedEvent, SubAccountOwnerUpdatedEvent, SweepToYieldEvent, VaultConfigUpdatedEvent, WithdrawEvent,
         YieldHarvestedEvent,
     },
     interfaces::{OracleGuardClient, YieldAdapterClient},
@@ -48,9 +52,10 @@ use crate::{
         shares_to_assets_floor,
     },
     types::{
-        DataKey, Error, SubAccount, VaultConfig, VaultMetrics, VaultState, BPS_DENOMINATOR,
+        DataKey, Error, Hold, SubAccount, VaultConfig, VaultMetrics, VaultState, BPS_DENOMINATOR,
         INSTANCE_BUMP_AMOUNT, INSTANCE_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT,
-        PERSISTENT_LIFETIME_THRESHOLD, RAY, CREDITED_TRANSFER_TTL, MIN_SHARES_TO_HARVEST,
+        PERSISTENT_LIFETIME_THRESHOLD, RAY, CREDITED_TRANSFER_TTL, MAX_HOLD_SECS,
+        MAX_OPEN_HOLDS, MIN_SHARES_TO_HARVEST,
     },
 };
 
@@ -331,7 +336,7 @@ impl OmnibusVault {
     /// into `yield_adapter`.
     ///
     /// **Oracle Circuit Breaker**: Queries `oracle_guard.is_safe()`.
-    /// If YieldBlox-style price deviation, divergence, or staleness is detected,
+    /// If the feeds disagree, drift, jump or are too old,
     /// this halts immediately with `Error::OracleCircuitBreakerTripped`.
     pub fn sweep_to_yield(env: Env) -> Result<i128, Error> {
         let config = load_config(&env)?;
@@ -375,7 +380,8 @@ impl OmnibusVault {
 
     /// Withdraws `amount` (principal + harvested yield) from `sub_account[muxed_id]`
     /// to `recipient`, burning pro-rata vault shares. `owner_auth` must be the account's
-    /// owner; the admin has no access. Yield not harvested yet stays in the vault.
+    /// owner; the admin has no access. Yield not harvested yet stays in the vault. Amounts the
+    /// owner put on hold cannot be withdrawn until the hold is collected, released or expires.
     ///
     /// **CRITICAL SAFETY INVARIANT**:
     /// Withdrawals ALWAYS remain open — even when the Oracle Circuit Breaker is
@@ -395,68 +401,20 @@ impl OmnibusVault {
 
         owner_auth.require_auth();
 
-        let mut sub = load_sub_account(&env, muxed_id);
+        let sub = load_sub_account(&env, muxed_id);
         if sub.owner.as_ref() != Some(&owner_auth) {
             return Err(Error::Unauthorized);
         }
-
-        let mut state = load_state(&env)?;
-        let max_withdrawable =
-            shares_to_assets_floor(sub.shares, state.total_shares, state.total_managed_assets)?;
-        if amount > max_withdrawable || sub.shares <= 0 {
+        let value = account_value(&sub, &load_state(&env)?)?;
+        if amount > value {
             return Err(Error::InsufficientBalance);
         }
-
-        let shares_to_burn = if amount == max_withdrawable {
-            sub.shares
-        } else {
-            assets_to_shares_ceil(amount, state.total_shares, state.total_managed_assets)?
-                .min(sub.shares)
-        };
-
-        let vault = env.current_contract_address();
-        let token_client = token::Client::new(&env, &config.asset);
-        let idle = token_client.balance(&vault);
-
-        if idle < amount {
-            let shortfall = amount.checked_sub(idle).ok_or(Error::MathOverflow)?;
-            let yield_client = YieldAdapterClient::new(&env, &config.yield_adapter);
-            let bal_before = token_client.balance(&vault);
-            let redeemed = yield_client.withdraw(&vault, &shortfall);
-            let bal_after = token_client.balance(&vault);
-            if redeemed < 0 || bal_after < amount {
-                return Err(Error::InsufficientLiquidity);
-            }
-            let actual_pulled = bal_after.saturating_sub(bal_before);
-            state.deployed_principal = state.deployed_principal.saturating_sub(actual_pulled);
+        let held = held_amount(&open_holds(&env, muxed_id));
+        if amount > value.saturating_sub(held) {
+            return Err(Error::FundsOnHold);
         }
 
-        sub.shares = sub
-            .shares
-            .checked_sub(shares_to_burn)
-            .ok_or(Error::MathOverflow)?;
-        sub.total_withdrawn = sub
-            .total_withdrawn
-            .checked_add(amount)
-            .ok_or(Error::MathOverflow)?;
-        sub.last_activity_ts = env.ledger().timestamp();
-
-        state.total_shares = state
-            .total_shares
-            .checked_sub(shares_to_burn)
-            .ok_or(Error::MathOverflow)?;
-        state.total_managed_assets = state
-            .total_managed_assets
-            .checked_sub(amount)
-            .ok_or(Error::MathOverflow)?;
-
-        if sub.shares == 0 {
-            state.active_sub_accounts_count = state.active_sub_accounts_count.saturating_sub(1);
-        }
-        save_sub_account(&env, &sub);
-        save_state(&env, &state);
-
-        token_client.transfer(&vault, &recipient, &amount);
+        let shares_to_burn = pay_out(&env, &config, sub, &recipient, amount)?;
 
         // Informational only: a failing oracle must never be able to revert an exit.
         let oracle_healthy_at_exit = oracle_is_healthy(&env, &config);
@@ -472,6 +430,145 @@ impl OmnibusVault {
 
         bump_instance(&env);
         Ok(shares_to_burn)
+    }
+
+    // =========================================================================
+    // Holds: pay a platform without handing it the balance
+    // =========================================================================
+
+    /// Reserves `amount` of the owner's balance for `platform` until `expires_at` (Unix seconds,
+    /// at most 30 days ahead). Only the owner can approve a hold, and cannot take it back before
+    /// it expires, so the platform knows it can be paid. The money stays in the account and
+    /// keeps earning. `order_id` is the platform's own number for the order.
+    pub fn place_hold(
+        env: Env,
+        muxed_id: u64,
+        owner: Address,
+        platform: Address,
+        order_id: u64,
+        amount: i128,
+        expires_at: u64,
+    ) -> Result<(), Error> {
+        load_config(&env)?;
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        owner.require_auth();
+        let sub = load_sub_account(&env, muxed_id);
+        if sub.owner.as_ref() != Some(&owner) {
+            return Err(Error::Unauthorized);
+        }
+        let now = env.ledger().timestamp();
+        if expires_at <= now || expires_at > now.saturating_add(MAX_HOLD_SECS) {
+            return Err(Error::InvalidHold);
+        }
+
+        let mut holds = open_holds(&env, muxed_id);
+        if holds.len() >= MAX_OPEN_HOLDS {
+            return Err(Error::TooManyHolds);
+        }
+        if holds
+            .iter()
+            .any(|h| h.order_id == order_id && h.platform == platform)
+        {
+            return Err(Error::InvalidHold);
+        }
+        let value = account_value(&sub, &load_state(&env)?)?;
+        if amount > value.saturating_sub(held_amount(&holds)) {
+            return Err(Error::InsufficientBalance);
+        }
+
+        holds.push_back(Hold {
+            platform: platform.clone(),
+            order_id,
+            amount,
+            expires_at,
+        });
+        save_holds(&env, muxed_id, &holds);
+        // Keeps the account record alive at least as long as the hold.
+        save_sub_account(&env, &sub);
+
+        HoldPlacedEvent {
+            muxed_id,
+            platform,
+            order_id,
+            amount,
+            expires_at,
+        }
+        .publish(&env);
+        bump_instance(&env);
+        Ok(())
+    }
+
+    /// Pays `amount` of an open hold to `recipient`. Only the platform named in the hold can call
+    /// this, once, for at most the approved amount. Whatever it leaves is free again at once.
+    /// Works while the vault is paused or the circuit breaker is tripped, like `withdraw`.
+    /// Returns the amount paid, which rounding can make one unit smaller.
+    pub fn collect_hold(
+        env: Env,
+        platform: Address,
+        muxed_id: u64,
+        order_id: u64,
+        amount: i128,
+        recipient: Address,
+    ) -> Result<i128, Error> {
+        let config = load_config(&env)?;
+        platform.require_auth();
+        let hold = take_hold(&env, muxed_id, &platform, order_id)?;
+        if amount <= 0 || amount > hold.amount {
+            return Err(Error::InvalidAmount);
+        }
+
+        let sub = load_sub_account(&env, muxed_id);
+        let collected = amount.min(account_value(&sub, &load_state(&env)?)?);
+        pay_out(&env, &config, sub, &recipient, collected)?;
+
+        HoldCollectedEvent {
+            muxed_id,
+            platform,
+            order_id,
+            recipient,
+            collected,
+            returned: hold.amount - collected,
+        }
+        .publish(&env);
+        bump_instance(&env);
+        Ok(collected)
+    }
+
+    /// Ends an open hold without taking anything, for example when an order is cancelled.
+    /// Only the platform named in the hold can call this.
+    pub fn release_hold(
+        env: Env,
+        platform: Address,
+        muxed_id: u64,
+        order_id: u64,
+    ) -> Result<(), Error> {
+        load_config(&env)?;
+        platform.require_auth();
+        let hold = take_hold(&env, muxed_id, &platform, order_id)?;
+
+        HoldReleasedEvent {
+            muxed_id,
+            platform,
+            order_id,
+            amount: hold.amount,
+        }
+        .publish(&env);
+        bump_instance(&env);
+        Ok(())
+    }
+
+    /// The account's open holds. Expired holds are not listed.
+    pub fn get_holds(env: Env, muxed_id: u64) -> Vec<Hold> {
+        open_holds(&env, muxed_id)
+    }
+
+    /// What the owner can withdraw now: the account's value minus its open holds.
+    pub fn get_available(env: Env, muxed_id: u64) -> i128 {
+        Self::get_sub_account_value(env.clone(), muxed_id)
+            .saturating_sub(held_amount(&open_holds(&env, muxed_id)))
+            .max(0)
     }
 
     // =========================================================================
@@ -691,6 +788,128 @@ fn save_sub_account(env: &Env, sub: &SubAccount) {
         PERSISTENT_LIFETIME_THRESHOLD,
         PERSISTENT_BUMP_AMOUNT,
     );
+}
+
+/// What the account can redeem now, held amounts included.
+fn account_value(sub: &SubAccount, state: &VaultState) -> Result<i128, Error> {
+    shares_to_assets_floor(sub.shares, state.total_shares, state.total_managed_assets)
+}
+
+/// The holds that still count. Expired ones are left out, so they need no transaction to end.
+fn open_holds(env: &Env, muxed_id: u64) -> Vec<Hold> {
+    let stored: Vec<Hold> = env
+        .storage()
+        .persistent()
+        .get(&DataKey::Holds(muxed_id))
+        .unwrap_or(Vec::new(env));
+    let now = env.ledger().timestamp();
+    let mut open = Vec::new(env);
+    for hold in stored.iter() {
+        if hold.expires_at > now {
+            open.push_back(hold);
+        }
+    }
+    open
+}
+
+fn held_amount(holds: &Vec<Hold>) -> i128 {
+    holds.iter().fold(0i128, |sum, h| sum.saturating_add(h.amount))
+}
+
+fn save_holds(env: &Env, muxed_id: u64, holds: &Vec<Hold>) {
+    let key = DataKey::Holds(muxed_id);
+    if holds.is_empty() {
+        env.storage().persistent().remove(&key);
+        return;
+    }
+    env.storage().persistent().set(&key, holds);
+    env.storage().persistent().extend_ttl(
+        &key,
+        PERSISTENT_LIFETIME_THRESHOLD,
+        PERSISTENT_BUMP_AMOUNT,
+    );
+}
+
+/// Takes the hold of `platform` for `order_id` out of the account's open holds.
+fn take_hold(env: &Env, muxed_id: u64, platform: &Address, order_id: u64) -> Result<Hold, Error> {
+    let mut holds = open_holds(env, muxed_id);
+    let index = holds
+        .iter()
+        .position(|h| h.order_id == order_id && &h.platform == platform)
+        .ok_or(Error::HoldNotFound)? as u32;
+    let hold = holds.get(index).ok_or(Error::HoldNotFound)?;
+    holds.remove(index);
+    save_holds(env, muxed_id, &holds);
+    Ok(hold)
+}
+
+/// Burns shares worth `amount` and sends the tokens. Uses the vault's idle tokens first and takes
+/// only the shortfall back from `yield_adapter`. Callers check who may move the money.
+fn pay_out(
+    env: &Env,
+    config: &VaultConfig,
+    mut sub: SubAccount,
+    recipient: &Address,
+    amount: i128,
+) -> Result<i128, Error> {
+    let mut state = load_state(env)?;
+    let max_withdrawable =
+        shares_to_assets_floor(sub.shares, state.total_shares, state.total_managed_assets)?;
+    if amount > max_withdrawable || sub.shares <= 0 {
+        return Err(Error::InsufficientBalance);
+    }
+
+    let shares_to_burn = if amount == max_withdrawable {
+        sub.shares
+    } else {
+        assets_to_shares_ceil(amount, state.total_shares, state.total_managed_assets)?
+            .min(sub.shares)
+    };
+
+    let vault = env.current_contract_address();
+    let token_client = token::Client::new(env, &config.asset);
+    let idle = token_client.balance(&vault);
+
+    if idle < amount {
+        let shortfall = amount.checked_sub(idle).ok_or(Error::MathOverflow)?;
+        let yield_client = YieldAdapterClient::new(env, &config.yield_adapter);
+        let bal_before = token_client.balance(&vault);
+        let redeemed = yield_client.withdraw(&vault, &shortfall);
+        let bal_after = token_client.balance(&vault);
+        if redeemed < 0 || bal_after < amount {
+            return Err(Error::InsufficientLiquidity);
+        }
+        let actual_pulled = bal_after.saturating_sub(bal_before);
+        state.deployed_principal = state.deployed_principal.saturating_sub(actual_pulled);
+    }
+
+    sub.shares = sub
+        .shares
+        .checked_sub(shares_to_burn)
+        .ok_or(Error::MathOverflow)?;
+    sub.total_withdrawn = sub
+        .total_withdrawn
+        .checked_add(amount)
+        .ok_or(Error::MathOverflow)?;
+    sub.last_activity_ts = env.ledger().timestamp();
+
+    state.total_shares = state
+        .total_shares
+        .checked_sub(shares_to_burn)
+        .ok_or(Error::MathOverflow)?;
+    state.total_managed_assets = state
+        .total_managed_assets
+        .checked_sub(amount)
+        .ok_or(Error::MathOverflow)?;
+
+    if sub.shares == 0 {
+        state.active_sub_accounts_count = state.active_sub_accounts_count.saturating_sub(1);
+    }
+    save_sub_account(env, &sub);
+    save_state(env, &state);
+
+    token_client.transfer(&vault, recipient, &amount);
+    Ok(shares_to_burn)
 }
 
 fn bump_instance(env: &Env) {

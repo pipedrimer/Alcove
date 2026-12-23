@@ -18,6 +18,11 @@ pub const CREDITED_TRANSFER_TTL: u32 = 518_400; // ~30 days
 /// make a single share so expensive that later deposits lose value to rounding.
 pub const MIN_SHARES_TO_HARVEST: i128 = 10_000_000;
 
+/// Longest time a hold can last. A platform that disappears can block money only this long.
+pub const MAX_HOLD_SECS: u64 = 30 * 86_400;
+/// Open holds one account can have. Keeps every withdrawal cheap, whatever the owner approved.
+pub const MAX_OPEN_HOLDS: u32 = 10;
+
 /// Contract error codes.
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -42,6 +47,13 @@ pub enum Error {
     SubAccountUnclaimed = 15,
     /// This plain transfer was already credited.
     TransferAlreadyCredited = 16,
+    /// The account holds enough, but part of it is reserved by open holds.
+    FundsOnHold = 17,
+    /// No open hold matches: never placed, already collected, released or expired.
+    HoldNotFound = 18,
+    /// The expiry is in the past or too far ahead, or this order already has an open hold.
+    InvalidHold = 19,
+    TooManyHolds = 20,
 }
 
 /// Storage keys.
@@ -60,6 +72,21 @@ pub enum DataKey {
     SubAccount(u64),
     /// Marks a plain transfer, `(transaction hash, event index)`, as credited (Temporary storage).
     CreditedTransfer(BytesN<32>, u32),
+    /// Holds of one sub-account, `Vec<Hold>` with at most `MAX_OPEN_HOLDS` (Persistent storage).
+    Holds(u64),
+}
+
+/// An amount the owner approved for one order at one platform. Until `expires_at` the owner
+/// cannot withdraw it and only `platform` can collect it, once, up to `amount`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hold {
+    pub platform: Address,
+    /// The platform's own number for the order.
+    pub order_id: u64,
+    pub amount: i128,
+    /// Unix time in seconds. From this moment the hold no longer counts.
+    pub expires_at: u64,
 }
 
 /// Configuration of the omnibus vault. `asset`, `yield_adapter` and `oracle_guard` are set once

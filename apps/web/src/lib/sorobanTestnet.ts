@@ -2,6 +2,7 @@ import {
   Account,
   Address,
   Contract,
+  Keypair,
   Networks,
   TransactionBuilder,
   nativeToScVal,
@@ -57,8 +58,21 @@ export interface LiveStrategy {
   supplyRatePct: number | null;
 }
 
+/** An amount the owner approved for one order at one platform. */
+export interface LiveHold {
+  platform: string;
+  orderId: string;
+  stroops: bigint;
+  /** Unix seconds. */
+  expiresAt: number;
+}
+
 export interface LiveSubAccount {
+  /** Everything in the account, held amounts included. */
   valueStroops: bigint;
+  /** What the owner can withdraw now. */
+  availableStroops: bigint;
+  holds: LiveHold[];
   owner: string | null;
 }
 
@@ -205,11 +219,27 @@ export async function fetchLiveStrategy(): Promise<LiveStrategy> {
 
 export async function fetchLiveSubAccount(muxId: string): Promise<LiveSubAccount> {
   const id = nativeToScVal(BigInt(muxId), { type: 'u64' });
-  const [value, record] = await Promise.all([
+  const [value, available, holds, record] = await Promise.all([
     read<bigint>(VAULT_ID, 'get_sub_account_value', id),
+    read<bigint>(VAULT_ID, 'get_available', id),
+    read<{ platform: string; order_id: bigint; amount: bigint; expires_at: bigint }[]>(
+      VAULT_ID,
+      'get_holds',
+      id
+    ),
     read<{ owner?: string | null }>(VAULT_ID, 'get_sub_account', id),
   ]);
-  return { valueStroops: BigInt(value), owner: record.owner ?? null };
+  return {
+    valueStroops: BigInt(value),
+    availableStroops: BigInt(available),
+    holds: holds.map((h) => ({
+      platform: h.platform,
+      orderId: h.order_id.toString(),
+      stroops: BigInt(h.amount),
+      expiresAt: Number(h.expires_at),
+    })),
+    owner: record.owner ?? null,
+  };
 }
 
 /* ── Writes: signed by the connected wallet ───────────────────────────────── */
@@ -223,6 +253,10 @@ const VAULT_ERRORS: Record<number, string> = {
   9: 'The amount is more than the account holds.',
   10: 'The vault could not gather enough liquid funds for this withdrawal.',
   14: 'This address already has an owner.',
+  17: 'Part of the balance is on hold for an order. You can withdraw the rest.',
+  18: 'This hold is no longer open. It was collected, cancelled or it expired.',
+  19: 'This hold is not valid. Check when it ends.',
+  20: 'An account can have up to 10 open holds.',
 };
 
 function explainError(err: unknown): Error {
@@ -240,8 +274,46 @@ async function signAndSubmit(
   ...args: xdr.ScVal[]
 ): Promise<LiveTxResult> {
   if (!wallet.connected || !wallet.publicKey) throw new Error('Connect a Testnet wallet first.');
+  return submitCall(
+    wallet.publicKey,
+    async (prepared) => {
+      if (wallet.provider === 'testnet-burner') {
+        prepared.sign(getBrowserWalletKeypair());
+        return prepared;
+      }
+      return TransactionBuilder.fromXDR(
+        await signTransactionXdr(prepared.toXDR(), wallet),
+        Networks.TESTNET
+      );
+    },
+    method,
+    args
+  );
+}
+
+type Submittable = Parameters<typeof server.sendTransaction>[0];
+type Prepared = Awaited<ReturnType<typeof server.prepareTransaction>>;
+
+/**
+ * Interest accrues every ledger, so a call can cost slightly more when it runs than when it was
+ * simulated. Without this margin such a call fails with ResourceLimitExceeded.
+ */
+const INSTRUCTION_MARGIN = { cpuInstructions: 2_000_000 };
+
+async function prepare(tx: Prepared): Promise<Prepared> {
+  const sim = await server.simulateTransaction(tx, INSTRUCTION_MARGIN, undefined, true);
+  if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
+  return rpc.assembleTransaction(tx, sim).build();
+}
+
+async function submitCall(
+  source: string,
+  sign: (prepared: Prepared) => Promise<Submittable>,
+  method: string,
+  args: xdr.ScVal[]
+): Promise<LiveTxResult> {
   try {
-    const account = await server.getAccount(wallet.publicKey);
+    const account = await server.getAccount(source);
     const tx = new TransactionBuilder(account, {
       fee: '100000',
       networkPassphrase: Networks.TESTNET,
@@ -249,18 +321,7 @@ async function signAndSubmit(
       .addOperation(new Contract(VAULT_ID).call(method, ...args))
       .setTimeout(60)
       .build();
-    const prepared = await server.prepareTransaction(tx);
-
-    let signed: Parameters<typeof server.sendTransaction>[0] = prepared;
-    if (wallet.provider === 'testnet-burner') {
-      prepared.sign(getBrowserWalletKeypair());
-    } else {
-      signed = TransactionBuilder.fromXDR(
-        await signTransactionXdr(prepared.toXDR(), wallet),
-        Networks.TESTNET
-      );
-    }
-
+    const signed = await sign(await prepare(tx));
     const sent = await server.sendTransaction(signed);
     if (sent.status !== 'PENDING' && sent.status !== 'DUPLICATE') {
       throw new Error('Stellar Testnet did not accept the transaction. Try again.');
@@ -322,6 +383,104 @@ export async function submitWithdraw(
     amountArg(stroops),
     walletArg(wallet)
   );
+}
+
+const idArg = (id: string) => nativeToScVal(BigInt(id), { type: 'u64' });
+
+/** The owner approves up to `stroops` for one order. Only `platform` can collect it. */
+export async function submitPlaceHold(
+  wallet: WalletState,
+  muxId: string,
+  platform: string,
+  orderId: string,
+  stroops: bigint,
+  expiresAt: number
+): Promise<LiveTxResult> {
+  return signAndSubmit(
+    wallet,
+    'place_hold',
+    idArg(muxId),
+    walletArg(wallet),
+    Address.fromString(platform).toScVal(),
+    idArg(orderId),
+    amountArg(stroops),
+    idArg(String(expiresAt))
+  );
+}
+
+const shopCall = (shop: Keypair, method: string, args: xdr.ScVal[]) =>
+  submitCall(
+    shop.publicKey(),
+    async (prepared) => {
+      prepared.sign(shop);
+      return prepared;
+    },
+    method,
+    args
+  );
+
+const shopArg = (address: string) => Address.fromString(address).toScVal();
+
+/** Signed by the demo shop, not by the visitor's wallet. */
+export const submitCollectHold = (shop: Keypair, muxId: string, orderId: string, stroops: bigint) =>
+  shopCall(shop, 'collect_hold', [
+    shopArg(shop.publicKey()),
+    idArg(muxId),
+    idArg(orderId),
+    amountArg(stroops),
+    shopArg(shop.publicKey()),
+  ]);
+
+/** Signed by the demo shop, not by the visitor's wallet. */
+export const submitReleaseHold = (shop: Keypair, muxId: string, orderId: string) =>
+  shopCall(shop, 'release_hold', [shopArg(shop.publicKey()), idArg(muxId), idArg(orderId)]);
+
+export interface TheftAttempt {
+  what: string;
+  refused: boolean;
+  /** The contract's error number, if it refused. */
+  code: string | null;
+}
+
+/**
+ * Asks the live contract what a stolen platform key could do: withdraw the whole balance, or
+ * collect more than the hold. These are simulations, so nothing is sent even if one succeeded.
+ */
+export async function tryTheft(
+  shop: string,
+  muxId: string,
+  hold: LiveHold,
+  valueStroops: bigint
+): Promise<TheftAttempt[]> {
+  const attempt = async (what: string, method: string, args: xdr.ScVal[]): Promise<TheftAttempt> => {
+    const tx = new TransactionBuilder(new Account(shop, '0'), {
+      fee: '100',
+      networkPassphrase: Networks.TESTNET,
+    })
+      .addOperation(new Contract(VAULT_ID).call(method, ...args))
+      .setTimeout(30)
+      .build();
+    const sim = await server.simulateTransaction(tx);
+    if (!rpc.Api.isSimulationError(sim)) return { what, refused: false, code: null };
+    const code = /Error\(Contract, #(\d+)\)/.exec(sim.error)?.[1];
+    if (!code) throw new Error('Stellar Testnet did not answer the test. Try again.');
+    return { what, refused: true, code };
+  };
+  return Promise.all([
+    attempt('Withdraw the whole balance', 'withdraw', [
+      idArg(muxId),
+      shopArg(shop),
+      amountArg(valueStroops),
+      shopArg(shop),
+    ]),
+    attempt('Collect more than you approved', 'collect_hold', [
+      shopArg(shop),
+      idArg(muxId),
+      idArg(hold.orderId),
+      amountArg(hold.stroops + 1n),
+      shopArg(shop),
+    ]),
+  ]);
 }
 
 export const submitSweep = (wallet: WalletState) => signAndSubmit(wallet, 'sweep_to_yield');

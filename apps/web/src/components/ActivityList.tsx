@@ -9,6 +9,7 @@ const FILTERS: { label: string; types: SettlementEventType[] | null }[] = [
   { label: 'All', types: null },
   { label: 'Deposits', types: ['deposit', 'claim', 'transfer', 'bridge', 'spawn'] },
   { label: 'Withdrawals', types: ['withdraw'] },
+  { label: 'Holds', types: ['hold', 'collect', 'release'] },
   { label: 'Yield', types: ['sweep', 'harvest', 'fund'] },
   { label: 'Safety', types: ['oracle_trip', 'oracle_reset'] },
 ];
@@ -28,6 +29,7 @@ const SIGN: Partial<Record<SettlementEventType, string>> = {
   bridge: '+',
   harvest: '+',
   withdraw: '−',
+  collect: '−',
 };
 
 /**

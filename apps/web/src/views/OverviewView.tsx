@@ -25,35 +25,58 @@ const SECONDARY_LINK =
 
 const STEPS: { title: string; text: string; view: NavViewId; link: string }[] = [
   {
-    title: 'Each customer owns an account',
-    text: 'The customer claims an address with their own wallet. No contract is deployed for them.',
+    title: 'You add 100',
+    text: 'It goes into an account that your own wallet owns, not to the platform. It earns interest while it is there.',
     view: 'factory',
-    link: 'Create one',
+    link: 'Open an account',
   },
   {
-    title: 'Anyone can pay in',
-    text: 'The account number is inside the address, so a payment needs no memo. Paying in gives no control.',
+    title: 'You order something for 30',
+    text: 'You approve 30 for that order. The platform can see that it is covered. The other 70 stay free to withdraw.',
     view: 'factory',
-    link: 'Open accounts',
+    link: 'Place an order',
   },
   {
-    title: 'It earns until they withdraw',
-    text: 'Money that is not kept as cash is lent to a Blend test pool. Only the customer can withdraw.',
-    view: 'yield',
-    link: 'See the yield',
+    title: 'The platform delivers and collects',
+    text: 'It can take up to 30, once. If it never collects, the approval ends and the 30 are free again.',
+    view: 'inspector',
+    link: 'See it on Testnet',
   },
 ];
+
+const FITS = [
+  {
+    title: 'Stores and marketplaces',
+    text: 'Customers keep a balance with the store, approve the price of an order, and the store collects when it ships.',
+  },
+  {
+    title: 'Pay-as-you-go services',
+    text: 'For hosting, APIs or AI tools. Credits stay with the customer, who approves a limit. The service collects what was used.',
+  },
+  {
+    title: 'Rentals and bookings',
+    text: 'The guest approves a deposit. The host takes what is owed, or lets the approval end.',
+  },
+  {
+    title: 'Delivery and repairs',
+    text: 'The customer approves the estimate. The final bill can be lower, but never higher.',
+  },
+];
+
+const HISTORY_LABELS: Record<string, string> = {
+  deposit: 'Deposit',
+  harvest: 'Harvest',
+  collect: 'Collected',
+  withdraw: 'Withdrawal',
+};
 
 /** Balance after each recorded transaction, then the balance read from the vault now. */
 function recordedHistory(nowXlm: number) {
   let balance = 0;
   const points = PROOF_TRANSACTIONS.flatMap((tx) => {
-    if (!['deposit', 'harvest', 'withdraw'].includes(tx.type) || !tx.amountXlm) return [];
-    balance += tx.type === 'withdraw' ? -tx.amountXlm : tx.amountXlm;
-    const label = { deposit: 'Deposit', harvest: 'Harvest', withdraw: 'Withdrawal' }[
-      tx.type as 'deposit' | 'harvest' | 'withdraw'
-    ];
-    return [{ label, balance }];
+    if (!(tx.type in HISTORY_LABELS) || !tx.amountXlm) return [];
+    balance += tx.type === 'withdraw' || tx.type === 'collect' ? -tx.amountXlm : tx.amountXlm;
+    return [{ label: HISTORY_LABELS[tx.type], balance }];
   });
   return [{ label: 'Start', balance: 0 }, ...points, { label: 'Now', balance: nowXlm }];
 }
@@ -95,20 +118,20 @@ export function OverviewView() {
       <section className="grid gap-8 lg:grid-cols-12 lg:items-center">
         <div className="lg:col-span-7">
           <h1 className="font-editorial text-[2.4rem] text-[#111111] sm:text-[3.4rem]">
-            Your platform holds customers&apos; money. Why should they have to trust you with it?
+            Use a platform without handing it your money.
           </h1>
           <p className="mt-4 max-w-xl text-base leading-relaxed text-[#5C5C58]">
-            When a platform keeps every balance in its own wallet, whoever controls that wallet can
-            spend, lose or freeze the money. Customers only have the platform&apos;s word.
+            When you add money to a platform, it often goes into a wallet the platform controls. If
+            the platform is hacked, freezes withdrawals or shuts down, your balance can go with it.
           </p>
           <p className="mt-3 max-w-xl text-base leading-relaxed text-[#111111]">
-            Alcove gives each customer a balance that only they can withdraw, without a separate
-            contract for each one. Each has their own <WAddressTerm /> address into one shared vault,
-            and the money earns interest while it waits.
+            With Alcove, your balance on the platform stays yours. Only you can withdraw it. When
+            you buy something, you approve that amount, and it is all the platform can collect. The
+            platform knows the order is covered before it delivers.
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <ViewLink view="factory" className={PRIMARY_LINK}>
-              Create an address
+              Try it with test money
             </ViewLink>
             <ViewLink view="inspector" className={SECONDARY_LINK}>
               Check the proofs
@@ -199,6 +222,42 @@ export function OverviewView() {
         </Panel>
       </section>
 
+      <section aria-labelledby="how-it-works">
+        <h2 id="how-it-works" className="font-editorial text-3xl">
+          How it works
+        </h2>
+        <ol className="mt-5 grid gap-4 md:grid-cols-3">
+          {STEPS.map((step, i) => (
+            <li key={step.title} className="rounded-xl border border-[#E6E5DF] bg-white p-5">
+              <h3 className="text-[15px] font-semibold">
+                {i + 1}. {step.title}
+              </h3>
+              <p className="mt-2 text-sm leading-relaxed text-[#5C5C58]">{step.text}</p>
+              <ViewLink
+                view={step.view}
+                className="mt-3 inline-block text-sm font-medium text-[#1D4ED8] hover:underline"
+              >
+                {step.link}
+              </ViewLink>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section aria-labelledby="fits">
+        <h2 id="fits" className="font-editorial text-3xl">
+          Where it fits
+        </h2>
+        <ul className="mt-5 grid gap-x-8 gap-y-6 sm:grid-cols-2 lg:grid-cols-4">
+          {FITS.map((fit) => (
+            <li key={fit.title} className="border-t border-[#111111] pt-3">
+              <h3 className="text-[15px] font-semibold">{fit.title}</h3>
+              <p className="mt-1.5 text-sm leading-relaxed text-[#5C5C58]">{fit.text}</p>
+            </li>
+          ))}
+        </ul>
+      </section>
+
       <section className="grid gap-6 lg:grid-cols-12">
         <Panel className="min-w-0 p-5 sm:p-6 lg:col-span-7">
           <h2 className="text-base font-semibold">
@@ -267,28 +326,6 @@ export function OverviewView() {
         </Panel>
       </section>
 
-      <section aria-labelledby="how-it-works">
-        <h2 id="how-it-works" className="font-editorial text-3xl">
-          How it works
-        </h2>
-        <ol className="mt-5 grid gap-4 md:grid-cols-3">
-          {STEPS.map((step, i) => (
-            <li key={step.title} className="rounded-xl border border-[#E6E5DF] bg-white p-5">
-              <h3 className="text-[15px] font-semibold">
-                {i + 1}. {step.title}
-              </h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#5C5C58]">{step.text}</p>
-              <ViewLink
-                view={step.view}
-                className="mt-3 inline-block text-sm font-medium text-[#1D4ED8] hover:underline"
-              >
-                {step.link}
-              </ViewLink>
-            </li>
-          ))}
-        </ol>
-      </section>
-
       <section aria-labelledby="money-flow">
         <h2 id="money-flow" className="font-editorial text-3xl">
           Where the money goes
@@ -303,10 +340,10 @@ export function OverviewView() {
           Why Alcove
         </h2>
         <div>
-          <h3 className="text-[15px] font-semibold">Only the owner can withdraw</h3>
+          <h3 className="text-[15px] font-semibold">Nobody can freeze or drain your balance</h3>
           <p className="mt-1.5 text-sm leading-relaxed text-[#5C5C58]">
-            Neither the platform nor our team has a key that can take a customer&apos;s balance, and
-            pausing the vault does not stop withdrawals. The lending pool is still a risk: if it runs
+            The platform has no key to it, and neither do we. Someone who hacks the platform could
+            collect only the orders open at that moment. The lending pool is still a risk: if it runs
             short of cash, a withdrawal may have to wait.{' '}
             <ViewLink view="inspector" className="font-medium text-[#1D4ED8] hover:underline">
               What you still have to trust
@@ -314,17 +351,19 @@ export function OverviewView() {
           </p>
         </div>
         <div>
-          <h3 className="text-[15px] font-semibold">No contract per customer</h3>
+          <h3 className="text-[15px] font-semibold">You pay the way a card hold works</h3>
           <p className="mt-1.5 text-sm leading-relaxed text-[#5C5C58]">
-            Deploying a vault for each customer costs fees and storage rent. Here a customer is one
-            small record in a shared vault, written when the address is claimed or first paid.
+            A hotel blocks an amount on your card and charges what you owe. This is the same idea for
+            a balance you own. Delivering is still the platform&apos;s job, and the contract does not
+            check it.
           </p>
         </div>
         <div>
-          <h3 className="text-[15px] font-semibold">One write credits everyone</h3>
+          <h3 className="text-[15px] font-semibold">One contract for every customer</h3>
           <p className="mt-1.5 text-sm leading-relaxed text-[#5C5C58]">
-            Yield raises one share price. The contract never loops over accounts, so a harvest costs
-            the same for ten customers or ten thousand.
+            Each customer gets a <WAddressTerm /> address into one shared vault, so nothing is
+            deployed for them. Interest raises one share price, so crediting it costs the same for
+            ten customers or ten thousand.
           </p>
         </div>
       </section>

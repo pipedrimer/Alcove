@@ -179,12 +179,12 @@ export function VirtualAccountFactoryView() {
       <PageHeader title="Accounts" mode={networkMode}>
         {isTestnet ? (
           <>
-            Create a <WAddressTerm /> address and claim it, like a platform&apos;s customer would. From
-            then on anyone can pay in, but only your wallet can withdraw. Creating one is free
-            because nothing is sent to the network until you claim it or someone pays.
+            Be the customer: create a <WAddressTerm /> address, claim it and add money. Then place an
+            order at a demo shop. The shop can collect what you approved, and you can withdraw the
+            rest.
           </>
         ) : (
-          'Sample customers with sample balances. Deposit, withdraw and watch the shares change.'
+          'Sample customers with sample balances. Deposit, withdraw and watch the shares change. Orders work in Testnet mode only.'
         )}
       </PageHeader>
 
