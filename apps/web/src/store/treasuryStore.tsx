@@ -235,6 +235,12 @@ export function TreasuryProvider({ children }: { children: ReactNode }) {
 
   const accountIdsRef = useRef<string[]>([]);
   accountIdsRef.current = testnetAccounts.map((a) => a.muxId);
+  // Accounts that change without the visitor: a failed read, or an order that can expire.
+  const recheckIdsRef = useRef<string[]>([]);
+  recheckIdsRef.current = accountIdsRef.current.filter((id) => {
+    const state = liveAccounts[id];
+    return state === null || (state !== undefined && state.holds.length > 0);
+  });
 
   const refreshLive = useCallback(async () => {
     await Promise.all([refreshProtocol(), refreshAccounts(accountIdsRef.current)]);
@@ -244,10 +250,12 @@ export function TreasuryProvider({ children }: { children: ReactNode }) {
     if (networkMode !== 'testnet') return;
     void refreshLive();
     const timer = window.setInterval(() => {
-      if (!document.hidden) void refreshProtocol();
+      if (document.hidden) return;
+      void refreshProtocol();
+      void refreshAccounts(recheckIdsRef.current);
     }, REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [networkMode, refreshLive, refreshProtocol]);
+  }, [networkMode, refreshAccounts, refreshLive, refreshProtocol]);
 
   /* ── Wallet ─────────────────────────────────────────────────────────────── */
 

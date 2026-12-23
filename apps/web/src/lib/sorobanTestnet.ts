@@ -99,6 +99,18 @@ const toXlm = (stroops: unknown) => Number(stroops as bigint) / 1e7;
 
 /* ── Reads: simulations only, no signature or fee ─────────────────────────── */
 
+/** Tries again after 1 and 3 seconds, because the public server sometimes refuses a request. */
+async function withRetry<T>(request: () => Promise<T>): Promise<T> {
+  for (const delay of [1_000, 3_000]) {
+    try {
+      return await request();
+    } catch {
+      await new Promise((resolve) => window.setTimeout(resolve, delay));
+    }
+  }
+  return request();
+}
+
 async function read<T>(contractId: string, method: string, ...args: xdr.ScVal[]): Promise<T> {
   const tx = new TransactionBuilder(new Account(SIMULATION_SOURCE, '0'), {
     fee: '100',
@@ -107,7 +119,7 @@ async function read<T>(contractId: string, method: string, ...args: xdr.ScVal[])
     .addOperation(new Contract(contractId).call(method, ...args))
     .setTimeout(30)
     .build();
-  const sim = await server.simulateTransaction(tx);
+  const sim = await withRetry(() => server.simulateTransaction(tx));
   if (!rpc.Api.isSimulationSuccess(sim) || !sim.result?.retval) {
     throw new Error(`Could not read ${method}() from Stellar Testnet.`);
   }
@@ -219,9 +231,8 @@ export async function fetchLiveStrategy(): Promise<LiveStrategy> {
 
 export async function fetchLiveSubAccount(muxId: string): Promise<LiveSubAccount> {
   const id = nativeToScVal(BigInt(muxId), { type: 'u64' });
-  const [value, available, holds, record] = await Promise.all([
+  const [value, holds, record] = await Promise.all([
     read<bigint>(VAULT_ID, 'get_sub_account_value', id),
-    read<bigint>(VAULT_ID, 'get_available', id),
     read<{ platform: string; order_id: bigint; amount: bigint; expires_at: bigint }[]>(
       VAULT_ID,
       'get_holds',
@@ -229,9 +240,11 @@ export async function fetchLiveSubAccount(muxId: string): Promise<LiveSubAccount
     ),
     read<{ owner?: string | null }>(VAULT_ID, 'get_sub_account', id),
   ]);
+  // Same sum as the contract's `get_available`, without another request.
+  const free = holds.reduce((left, h) => left - BigInt(h.amount), BigInt(value));
   return {
     valueStroops: BigInt(value),
-    availableStroops: BigInt(available),
+    availableStroops: free > 0n ? free : 0n,
     holds: holds.map((h) => ({
       platform: h.platform,
       orderId: h.order_id.toString(),
