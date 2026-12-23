@@ -1,5 +1,5 @@
 import { Keypair, Networks } from '@stellar/stellar-sdk';
-import type { WalletProvider, WalletState } from '../types/treasury';
+import type { WalletProvider, WalletState } from '../types/alcove';
 
 /**
  * The browser wallet holds free Testnet XLM only. Its key is kept in localStorage so that the

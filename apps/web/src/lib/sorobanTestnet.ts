@@ -10,52 +10,20 @@ import {
   scValToNative,
   xdr,
 } from '@stellar/stellar-sdk';
-import type { WalletState } from '../types/treasury';
-import { PROTOCOL_CONFIG } from './protocolConfig';
-import { ORACLE_GUARD_ID, SIMULATION_SOURCE, VAULT_ID, YIELD_ADAPTER_ID } from './deployment';
+import type { WalletState } from '../types/alcove';
+import { REFUSALS, RPC_URL, SIMULATION_SOURCE, VAULT_ID } from './deployment';
 import { getBrowserWalletKeypair, signTransactionXdr } from './wallet';
 
-const server = new rpc.Server(PROTOCOL_CONFIG.rpcUrl);
+const server = new rpc.Server(RPC_URL);
 const STROOPS_PER_XLM = 10_000_000n;
 
 export interface LiveVaultMetrics {
-  totalManagedXlm: number;
-  deployedXlm: number;
-  idleXlm: number;
-  totalShares: number;
-  sharePrice: number;
-  activeSubAccounts: number;
-  oracleHealthy: boolean;
+  /** Sum of all account balances. */
+  totalXlm: number;
+  /** Tokens the vault really holds. */
+  tokenXlm: number;
+  fundedAccounts: number;
   paused: boolean;
-  totalYieldHarvestedXlm: number;
-}
-
-export interface LiveOracleFeed {
-  priceUsd: number;
-  updatedAt: number;
-}
-
-export interface LiveOracleReport {
-  isSafe: boolean;
-  reasonCode: string;
-  divergenceBps: number;
-  depegBps: number;
-  isStale: boolean;
-  maxDivergenceBps: number;
-  maxDepegBps: number;
-  maxStepBps: number;
-  maxStalenessSecs: number;
-  primary: LiveOracleFeed;
-  secondary: LiveOracleFeed;
-}
-
-export interface LiveStrategy {
-  /** True while the adapter lends to the Blend pool. */
-  blendLive: boolean;
-  /** Interest earned since the last harvest. */
-  unharvestedXlm: number;
-  /** The pool's current yearly lending rate in percent, or null if the pool could not be read. */
-  supplyRatePct: number | null;
 }
 
 /** An amount the owner approved for one order at one platform. */
@@ -69,7 +37,7 @@ export interface LiveHold {
 
 export interface LiveSubAccount {
   /** Everything in the account, held amounts included. */
-  valueStroops: bigint;
+  balanceStroops: bigint;
   /** What the owner can withdraw now. */
   availableStroops: bigint;
   holds: LiveHold[];
@@ -133,117 +101,27 @@ export async function fetchLatestLedger(): Promise<number> {
 export async function fetchLiveVaultMetrics(): Promise<LiveVaultMetrics> {
   const raw = await read<Record<string, unknown>>(VAULT_ID, 'get_vault_metrics');
   return {
-    totalManagedXlm: toXlm(raw.total_managed_assets),
-    deployedXlm: toXlm(raw.deployed_principal),
-    idleXlm: toXlm(raw.idle_balance),
-    totalShares: toXlm(raw.total_shares),
-    sharePrice: Number(raw.share_price_ray) / 1e18,
-    activeSubAccounts: Number(raw.active_sub_accounts_count),
-    oracleHealthy: raw.oracle_healthy === true,
+    totalXlm: toXlm(raw.total_balance),
+    tokenXlm: toXlm(raw.token_balance),
+    fundedAccounts: Number(raw.funded_accounts),
     paused: raw.paused === true,
-    totalYieldHarvestedXlm: toXlm(raw.total_yield_harvested),
-  };
-}
-
-/** The guard keeps its two feeds in instance storage; no contract function returns their age. */
-async function fetchOracleFeeds(): Promise<[LiveOracleFeed, LiveOracleFeed]> {
-  const entry = await server.getContractData(
-    ORACLE_GUARD_ID,
-    xdr.ScVal.scvLedgerKeyContractInstance()
-  );
-  const data = entry.val.type === 'contractData' ? entry.val.contractData.val : null;
-  const storage = (data?.type === 'scvContractInstance' && data.instance.storage) || [];
-  const find = (key: string): LiveOracleFeed => {
-    const item = storage.find((e) => (scValToNative(e.key) as unknown[])[0] === key);
-    if (!item) throw new Error(`OracleGuard has no ${key} entry.`);
-    const feed = scValToNative(item.val) as { price: bigint; timestamp: bigint };
-    return { priceUsd: Number(feed.price) / 1e7, updatedAt: Number(feed.timestamp) };
-  };
-  return [find('DemoPrimary'), find('DemoSecondary')];
-}
-
-export async function fetchLiveOracleReport(): Promise<LiveOracleReport> {
-  const [report, config, [primary, secondary]] = await Promise.all([
-    read<Record<string, unknown>>(ORACLE_GUARD_ID, 'check_safety'),
-    read<Record<string, unknown>>(ORACLE_GUARD_ID, 'get_config'),
-    fetchOracleFeeds(),
-  ]);
-  return {
-    isSafe: report.is_safe === true,
-    reasonCode: String(report.reason_code),
-    divergenceBps: Number(report.divergence_bps),
-    depegBps: Number(report.depeg_bps),
-    isStale: report.is_stale === true,
-    maxDivergenceBps: Number(config.max_divergence_bps),
-    maxDepegBps: Number(config.max_depeg_bps),
-    maxStepBps: Number(config.max_step_bps),
-    maxStalenessSecs: Number(config.max_staleness_secs),
-    primary,
-    secondary,
-  };
-}
-
-/**
- * What the Blend pool pays lenders of XLM at this moment, before compounding. Follows the
- * interest formula of Blend v2: the borrow rate depends on how much of the pool is lent out, and
- * lenders get that rate on the lent part, minus the share of the pool's backstop.
- */
-async function fetchBlendSupplyRatePct(): Promise<number> {
-  const pool = PROTOCOL_CONFIG.blendTestnetPoolId;
-  const [reserve, poolConfig] = await Promise.all([
-    read<{ config: Record<string, number>; data: Record<string, bigint> }>(
-      pool,
-      'get_reserve',
-      Address.fromString(PROTOCOL_CONFIG.xlmAssetId).toScVal()
-    ),
-    read<{ bstop_rate: number }>(pool, 'get_config'),
-  ]);
-  const unit = (value: number | bigint) => Number(value) / 1e7;
-  const { config, data } = reserve;
-  const lent = Number(data.d_supply) * Number(data.d_rate);
-  const supplied = Number(data.b_supply) * Number(data.b_rate);
-  if (!(supplied > 0)) throw new Error('The Blend pool holds no XLM.');
-
-  const used = lent / supplied;
-  const target = unit(config.util);
-  const modifier = unit(data.ir_mod);
-  const [base, one, two, three] = [config.r_base, config.r_one, config.r_two, config.r_three].map(unit);
-  let borrowRate: number;
-  if (used <= target) borrowRate = modifier * ((used / target) * one + base);
-  else if (used <= 0.95) {
-    borrowRate = modifier * (((used - target) / (0.95 - target)) * two + one + base);
-  } else borrowRate = ((used - 0.95) / 0.05) * three + modifier * (two + one + base);
-
-  return borrowRate * used * (1 - unit(poolConfig.bstop_rate)) * 100;
-}
-
-export async function fetchLiveStrategy(): Promise<LiveStrategy> {
-  const [info, supplyRatePct] = await Promise.all([
-    read<Record<string, unknown>>(YIELD_ADAPTER_ID, 'get_strategy_info'),
-    fetchBlendSupplyRatePct().catch(() => null),
-  ]);
-  return {
-    blendLive: info.blend_live === true,
-    unharvestedXlm: toXlm(info.accrued_yield),
-    supplyRatePct,
   };
 }
 
 export async function fetchLiveSubAccount(muxId: string): Promise<LiveSubAccount> {
   const id = nativeToScVal(BigInt(muxId), { type: 'u64' });
-  const [value, holds, record] = await Promise.all([
-    read<bigint>(VAULT_ID, 'get_sub_account_value', id),
+  const [holds, record] = await Promise.all([
     read<{ platform: string; order_id: bigint; amount: bigint; expires_at: bigint }[]>(
       VAULT_ID,
       'get_holds',
       id
     ),
-    read<{ owner?: string | null }>(VAULT_ID, 'get_sub_account', id),
+    read<{ owner?: string | null; balance: bigint }>(VAULT_ID, 'get_sub_account', id),
   ]);
   // Same sum as the contract's `get_available`, without another request.
-  const free = holds.reduce((left, h) => left - BigInt(h.amount), BigInt(value));
+  const free = holds.reduce((left, h) => left - BigInt(h.amount), BigInt(record.balance));
   return {
-    valueStroops: BigInt(value),
+    balanceStroops: BigInt(record.balance),
     availableStroops: free > 0n ? free : 0n,
     holds: holds.map((h) => ({
       platform: h.platform,
@@ -261,10 +139,8 @@ const VAULT_ERRORS: Record<number, string> = {
   3: 'This wallet is not the owner of that account.',
   5: 'Enter an amount greater than zero.',
   6: 'Account number 0 cannot be used. Create an address with its own number.',
-  7: 'The vault is paused for deposits, sweeps and harvests. Withdrawals still work.',
-  8: 'The safety check has stopped sweeps. Withdrawals still work.',
+  7: 'New deposits are paused. Withdrawals still work.',
   9: 'The amount is more than the account holds.',
-  10: 'The vault could not gather enough liquid funds for this withdrawal.',
   14: 'This address already has an owner.',
   17: 'Part of the balance is on hold for an order. You can withdraw the rest.',
   18: 'This hold is no longer open. It was collected, cancelled or it expired.',
@@ -308,8 +184,8 @@ type Submittable = Parameters<typeof server.sendTransaction>[0];
 type Prepared = Awaited<ReturnType<typeof server.prepareTransaction>>;
 
 /**
- * Interest accrues every ledger, so a call can cost slightly more when it runs than when it was
- * simulated. Without this margin such a call fails with ResourceLimitExceeded.
+ * Covers a call that costs slightly more when it runs than in its simulation, for example because
+ * another payment to the same account came first.
  */
 const INSTRUCTION_MARGIN = { cpuInstructions: 2_000_000 };
 
@@ -455,6 +331,23 @@ export interface TheftAttempt {
   code: string | null;
 }
 
+type SimulatedTx = Parameters<typeof server.simulateTransaction>[0];
+
+/** Runs a call as a test that is never sent, and reports whether the contract refused it. */
+async function testCall(what: string, tx: SimulatedTx): Promise<TheftAttempt> {
+  const sim = await server.simulateTransaction(tx);
+  if (!rpc.Api.isSimulationError(sim)) return { what, refused: false, code: null };
+  const code = /Error\(Contract, #(\d+)\)/.exec(sim.error)?.[1];
+  if (!code) throw new Error('Stellar Testnet did not answer the test. Try again.');
+  return { what, refused: true, code };
+}
+
+/** Asks the live contract to pay the admin, the operator and the shop from a customer's account. */
+export const tryRefusals = (): Promise<TheftAttempt[]> =>
+  Promise.all(
+    REFUSALS.map((r) => testCall(r.label, TransactionBuilder.fromXDR(r.transactionXdr, Networks.TESTNET)))
+  );
+
 /**
  * Asks the live contract what a stolen platform key could do: withdraw the whole balance, or
  * collect more than the hold. These are simulations, so nothing is sent even if one succeeded.
@@ -463,9 +356,9 @@ export async function tryTheft(
   shop: string,
   muxId: string,
   hold: LiveHold,
-  valueStroops: bigint
+  balanceStroops: bigint
 ): Promise<TheftAttempt[]> {
-  const attempt = async (what: string, method: string, args: xdr.ScVal[]): Promise<TheftAttempt> => {
+  const attempt = (what: string, method: string, args: xdr.ScVal[]) => {
     const tx = new TransactionBuilder(new Account(shop, '0'), {
       fee: '100',
       networkPassphrase: Networks.TESTNET,
@@ -473,17 +366,13 @@ export async function tryTheft(
       .addOperation(new Contract(VAULT_ID).call(method, ...args))
       .setTimeout(30)
       .build();
-    const sim = await server.simulateTransaction(tx);
-    if (!rpc.Api.isSimulationError(sim)) return { what, refused: false, code: null };
-    const code = /Error\(Contract, #(\d+)\)/.exec(sim.error)?.[1];
-    if (!code) throw new Error('Stellar Testnet did not answer the test. Try again.');
-    return { what, refused: true, code };
+    return testCall(what, tx);
   };
   return Promise.all([
     attempt('Withdraw the whole balance', 'withdraw', [
       idArg(muxId),
       shopArg(shop),
-      amountArg(valueStroops),
+      amountArg(balanceStroops),
       shopArg(shop),
     ]),
     attempt('Collect more than you approved', 'collect_hold', [
@@ -495,6 +384,3 @@ export async function tryTheft(
     ]),
   ]);
 }
-
-export const submitSweep = (wallet: WalletState) => signAndSubmit(wallet, 'sweep_to_yield');
-export const submitHarvest = (wallet: WalletState) => signAndSubmit(wallet, 'harvest_yield');

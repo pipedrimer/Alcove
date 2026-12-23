@@ -11,7 +11,7 @@ import {
 import process from 'node:process';
 import deployments from '../../../../config/deployments.json';
 
-/** Helpers shared by the scheduled functions. Testnet only. */
+/** Helpers for the scheduled function. Testnet only. */
 
 declare const Netlify: { env: { get(key: string): string | undefined } };
 
@@ -36,7 +36,7 @@ export async function readContract(
   method: string,
   ...args: xdr.ScVal[]
 ): Promise<unknown> {
-  const source = new Account(deployments.accounts.guardian, '0');
+  const source = new Account(deployments.accounts.operator, '0');
   const tx = new TransactionBuilder(source, { fee: '100', networkPassphrase: Networks.TESTNET })
     .addOperation(new Contract(contractId).call(method, ...args))
     .setTimeout(30)
@@ -49,8 +49,8 @@ export async function readContract(
 }
 
 /**
- * Interest accrues every ledger, so a call can cost slightly more when it runs than when it was
- * simulated. Without this margin such a call fails with ResourceLimitExceeded.
+ * A call can cost slightly more when it runs than in its simulation, for example when another
+ * transaction changed the same account in between. This margin keeps it from failing.
  */
 const INSTRUCTION_MARGIN = { cpuInstructions: 2_000_000 };
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { NavViewId } from '../types/treasury';
+import type { NavViewId } from '../types/alcove';
 
 export interface RouteInfo {
   id: NavViewId;
@@ -10,11 +10,8 @@ export interface RouteInfo {
 
 export const ROUTES: RouteInfo[] = [
   { id: 'overview', path: '/', label: 'Overview', title: 'Alcove: use a platform without handing it your money' },
-  { id: 'factory', path: '/accounts', label: 'Accounts', title: 'Accounts | Alcove' },
-  { id: 'cctp', path: '/bridge', label: 'Bridge', title: 'Bridge simulation | Alcove' },
-  { id: 'yield', path: '/yield', label: 'Yield', title: 'Yield | Alcove' },
-  { id: 'oracle', path: '/safety', label: 'Safety', title: 'Safety | Alcove' },
-  { id: 'inspector', path: '/proofs', label: 'Proofs', title: 'Proofs | Alcove' },
+  { id: 'accounts', path: '/accounts', label: 'Try it', title: 'Try it | Alcove' },
+  { id: 'proofs', path: '/proofs', label: 'Proofs', title: 'Proofs | Alcove' },
 ];
 
 export const pathForView = (id: NavViewId): string =>

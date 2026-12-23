@@ -1,183 +1,159 @@
 #!/usr/bin/env node
 /**
- * Alcove — Zero-Key Live Stellar Testnet Verification Script
- * Re-reads every deployed contract and confirmed transaction hash directly from
- * public Stellar Testnet RPC & Horizon endpoints. Requires NO private keys and
- * NO extra npm dependencies (Node 18+ built-in fetch).
+ * Checks every claim in config/deployments.json against public Stellar Testnet servers.
+ * Reads only. Needs no keys and no npm packages.
  */
 
 import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const rootDir = path.resolve(__dirname, '..');
-const deploymentsPath = path.join(rootDir, 'config', 'deployments.json');
-const deployments = JSON.parse(fs.readFileSync(deploymentsPath, 'utf8'));
-
-const RPC_URL = deployments.rpcUrl || 'https://soroban-testnet.stellar.org';
-const HORIZON_URL = deployments.horizonUrl || 'https://horizon-testnet.stellar.org';
+const manifest = JSON.parse(
+  fs.readFileSync(new URL('../config/deployments.json', import.meta.url), 'utf8')
+);
+const { vault, proofAccounts, transactions, refusals } = manifest;
 
 let passed = 0;
 let failed = 0;
 
-function ok(label, detail) {
-  passed += 1;
-  console.log(`  [PASS] ${label} — ${detail}`);
+/**
+ * Runs a group of checks at the same time and prints them in order. Each check returns the detail
+ * to print, or throws if the claim does not hold.
+ */
+async function section(title, checks) {
+  const results = await Promise.allSettled(checks.map(async ([, run]) => run()));
+  console.log(`\n${title}`);
+  results.forEach((result, i) => {
+    const ok = result.status === 'fulfilled';
+    if (ok) passed += 1;
+    else failed += 1;
+    const detail = ok ? result.value : result.reason.message;
+    console.log(`  [${ok ? 'PASS' : 'FAIL'}] ${checks[i][0]}: ${detail}`);
+  });
 }
 
-function fail(label, detail) {
-  failed += 1;
-  console.error(`  [FAIL] ${label} — ${detail}`);
+/** Public servers sometimes refuse a request, so try three times. */
+async function getJson(url, init) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await fetch(url, init);
+      if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
+      return await res.json();
+    } catch (err) {
+      if (attempt === 3) throw err;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 1_500));
+    }
+  }
 }
 
-async function rpcCall(method, params = {}) {
-  const res = await fetch(RPC_URL, {
+async function rpc(method, params) {
+  const data = await getJson(manifest.rpcUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   });
-  if (!res.ok) throw new Error(`RPC HTTP ${res.status}`);
-  const data = await res.json();
-  if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
+  if (data.error) throw new Error(data.error.message);
   return data.result;
 }
 
-async function verifyTx(label, hash) {
-  try {
-    const res = await fetch(`${HORIZON_URL}/transactions/${hash}`);
-    if (!res.ok) {
-      fail(label, `Horizon HTTP ${res.status} (${hash.slice(0, 12)}...)`);
-      return;
-    }
-    const tx = await res.json();
-    if (tx.successful) {
-      ok(label, `ledger #${tx.ledger} · ${tx.created_at} · ${hash.slice(0, 12)}...`);
-    } else {
-      fail(label, `tx found on ledger #${tx.ledger} but successful=${tx.successful}`);
-    }
-  } catch (err) {
-    fail(label, err.message);
-  }
-}
-
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const CONTRACT = 0x10; // C...
+const MUXED_CONTRACT = 0xb0; // W...
 
-/** Decodes a StrKey, checks its CRC16-XModem checksum and version byte, returns the payload. */
-function decodeStrKey(strkey, versionByte) {
-  let bits = 0;
-  let value = 0;
-  const bytes = [];
-  for (const ch of strkey) {
-    const idx = BASE32.indexOf(ch);
-    if (idx === -1) throw new Error(`invalid Base32 character "${ch}"`);
-    value = ((value << 5) | idx) & 0xfff;
-    bits += 5;
-    if (bits >= 8) {
-      bits -= 8;
-      bytes.push((value >> bits) & 0xff);
-    }
-  }
-  const raw = Buffer.from(bytes);
+/** Decodes a Stellar address, checks its type and checksum, and returns the payload. */
+function decodeAddress(address, versionByte) {
+  const bits = [...address].map((c) => {
+    const index = BASE32.indexOf(c);
+    if (index < 0) throw new Error(`"${c}" is not allowed in an address`);
+    return index.toString(2).padStart(5, '0');
+  });
+  const raw = Buffer.from(bits.join('').match(/.{8}/g).map((b) => parseInt(b, 2)));
   const body = raw.subarray(0, -2);
   let crc = 0;
   for (const byte of body) {
     crc ^= byte << 8;
     for (let i = 0; i < 8; i++) crc = (crc & 0x8000 ? (crc << 1) ^ 0x1021 : crc << 1) & 0xffff;
   }
-  if (raw.readUInt16LE(raw.length - 2) !== crc) throw new Error('checksum mismatch');
-  if (raw[0] !== versionByte) throw new Error(`unexpected version byte 0x${raw[0].toString(16)}`);
+  if (raw.readUInt16LE(raw.length - 2) !== crc) throw new Error('the checksum is wrong');
+  if (raw[0] !== versionByte) throw new Error(`unexpected address type ${raw[0]}`);
   return body.subarray(1);
 }
 
-/** Reads the contract instance from the ledger and compares its WASM hash with the manifest. */
-async function verifyOnChainWasm(name, info) {
-  try {
-    const u32 = (n) => {
-      const b = Buffer.alloc(4);
-      b.writeUInt32BE(n);
-      return b;
-    };
-    // LedgerKey::ContractData { contract: SC_ADDRESS_TYPE_CONTRACT, key: ContractInstance, Persistent }
-    const key = Buffer.concat([u32(6), u32(1), decodeStrKey(info.contractId, 0x10), u32(20), u32(1)]);
-    const res = await rpcCall('getLedgerEntries', { keys: [key.toString('base64')] });
-    const entry = res.entries?.[0];
-    if (!entry) return fail(`${name} on-chain code`, `${info.contractId} not found on the ledger`);
-    if (!Buffer.from(entry.xdr, 'base64').includes(Buffer.from(info.wasmHash, 'hex'))) {
-      return fail(`${name} on-chain code`, `WASM hash differs from the manifest (${info.contractId})`);
-    }
-    ok(`${name} on-chain code`, `${info.contractId} runs wasm ${info.wasmHash.slice(0, 12)}...`);
-  } catch (err) {
-    fail(`${name} on-chain code`, err.message);
-  }
-}
+const vaultHash = decodeAddress(vault.contractId, CONTRACT);
+const u32 = (n) => {
+  const b = Buffer.alloc(4);
+  b.writeUInt32BE(n);
+  return b;
+};
 
-async function main() {
-  console.log('====================================================================');
-  console.log('  Alcove — Live Stellar Testnet On-Chain Verifier (Zero Keys)');
-  console.log('====================================================================');
-  console.log(`  RPC     : ${RPC_URL}`);
-  console.log(`  Horizon : ${HORIZON_URL}\n`);
+console.log(`Alcove vault ${vault.contractId}`);
 
-  // 1. Verify RPC health & Protocol 30
-  console.log('1. Network & Protocol Version');
-  try {
-    const health = await rpcCall('getHealth');
-    const ver = await rpcCall('getVersionInfo');
-    if (health.status === 'healthy' && Number(ver.protocolVersion) >= 30) {
-      ok('Stellar Testnet RPC', `status=${health.status} · ledger=#${health.latestLedger} · protocol=v${ver.protocolVersion}`);
-    } else {
-      fail('Stellar Testnet RPC', `unexpected status=${health.status} protocol=${ver.protocolVersion}`);
-    }
-  } catch (err) {
-    fail('Stellar Testnet RPC', err.message);
-  }
+await section('Network and contract', [
+  [
+    'Stellar Testnet',
+    async () => {
+      const { protocolVersion } = await rpc('getVersionInfo');
+      const { latestLedger } = await rpc('getHealth');
+      if (Number(protocolVersion) < 30) throw new Error(`protocol ${protocolVersion} is too old`);
+      return `ledger ${latestLedger}, protocol ${protocolVersion}`;
+    },
+  ],
+  [
+    'Contract code',
+    async () => {
+      // LedgerKey::ContractData { contract, key: ContractInstance, durability: Persistent }
+      const key = Buffer.concat([u32(6), u32(1), vaultHash, u32(20), u32(1)]).toString('base64');
+      const { entries } = await rpc('getLedgerEntries', { keys: [key] });
+      if (!entries?.length) throw new Error('the vault is not on the ledger');
+      if (!Buffer.from(entries[0].xdr, 'base64').includes(Buffer.from(vault.wasmHash, 'hex'))) {
+        throw new Error('the vault runs other code than recorded');
+      }
+      return `the vault runs ${vault.wasmHash}`;
+    },
+  ],
+]);
 
-  // 2. Verify CAP-0084 W... address format
-  console.log('\n2. CAP-0084 Muxed Contract Address (W...)');
-  const wAddr = deployments.muxedDemo?.muxedAddress || '';
-  try {
-    const payload = decodeStrKey(wAddr, 0xb0);
-    const vault = decodeStrKey(deployments.vaultContractId, 0x10);
-    const muxedId = payload.readBigUInt64BE(32);
-    if (!payload.subarray(0, 32).equals(vault)) throw new Error('does not point at the vault');
-    if (muxedId !== BigInt(deployments.muxedDemo.subAccountId)) throw new Error(`encodes ID ${muxedId}`);
-    ok('CAP-0084 StrKey', `${wAddr} decodes to the vault + ID #${muxedId}, checksum valid`);
-  } catch (err) {
-    fail('CAP-0084 StrKey', `${wAddr}: ${err.message}`);
-  }
+await section(
+  'Customer addresses',
+  Object.values(proofAccounts).map(({ id, address }) => [
+    `Account #${id}`,
+    () => {
+      const payload = decodeAddress(address, MUXED_CONTRACT);
+      if (!payload.subarray(0, 32).equals(vaultHash)) throw new Error('points at another contract');
+      if (payload.readBigUInt64BE(32) !== BigInt(id)) throw new Error('has another account number');
+      return `${address} is this vault plus number ${id}`;
+    },
+  ])
+);
 
-  // 3. Verify contract upload & init transactions on Horizon
-  console.log('\n3. Deployed Protocol 30 Contracts (On-Chain Code + Upload/Init Proofs)');
-  const contractEntries = Object.entries(deployments.contracts || {});
-  for (const [name, info] of contractEntries) {
-    await verifyOnChainWasm(name, info);
-    if (info.uploadTx) await verifyTx(`${name} uploadTx`, info.uploadTx);
-    if (info.initTx) await verifyTx(`${name} initTx`, info.initTx);
-  }
+await section(
+  'Recorded transactions',
+  transactions.map(({ label, hash }) => [
+    label,
+    async () => {
+      const tx = await getJson(`${manifest.horizonUrl}/transactions/${hash}`);
+      if (!tx.successful) throw new Error(`transaction ${hash} failed`);
+      return `ledger ${tx.ledger}, ${hash.slice(0, 12)}…`;
+    },
+  ])
+);
 
-  // 4. Verify all end-to-end execution transactions on Horizon
-  console.log('\n4. Confirmed End-to-End Execution Proofs');
-  const txs = Array.isArray(deployments.transactions)
-    ? deployments.transactions
-    : Object.entries(deployments.transactions || {}).map(([name, tx]) =>
-        typeof tx === 'string' ? { label: name, txHash: tx } : { label: tx.label || name, txHash: tx.txHash || tx.hash }
-      );
+await section(
+  "Attempts to take the customer's money (test calls, never sent)",
+  refusals.map(({ label, expectedError, transactionXdr }) => [
+    label,
+    async () => {
+      const call = Buffer.from(transactionXdr, 'base64');
+      if (!call.includes(vaultHash) || !call.includes('withdraw')) {
+        throw new Error('the recorded call is not a withdrawal from this vault');
+      }
+      const { error } = await rpc('simulateTransaction', { transaction: transactionXdr });
+      if (!error) throw new Error('the contract allowed it');
+      if (!error.includes(`Error(Contract, #${expectedError})`)) {
+        throw new Error(`unexpected answer: ${error.split('\n')[0]}`);
+      }
+      return `refused with error ${expectedError}`;
+    },
+  ])
+);
 
-  for (const item of txs) {
-    const hash = item.txHash || item.hash;
-    if (hash) {
-      await verifyTx(item.label || item.name || 'tx', hash);
-    }
-  }
-
-  console.log('\n====================================================================');
-  console.log(`  RESULT: ${passed} passed, ${failed} failed`);
-  console.log('====================================================================');
-  process.exit(failed > 0 ? 1 : 0);
-}
-
-main().catch((err) => {
-  console.error('[FATAL]', err);
-  process.exit(1);
-});
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exitCode = failed > 0 ? 1 : 0;

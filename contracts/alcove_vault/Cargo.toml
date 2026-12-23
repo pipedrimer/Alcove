@@ -1,0 +1,16 @@
+[package]
+name = "alcove_vault"
+version = "0.2.0"
+edition = "2021"
+description = "Alcove: balances that only their owners can withdraw, with holds for paying platforms"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = "30.1.0"
+
+[dev-dependencies]
+soroban-sdk = { version = "30.1.0", features = ["testutils"] }

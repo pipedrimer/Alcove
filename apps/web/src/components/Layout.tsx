@@ -1,10 +1,9 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
-import type { NavViewId, NetworkMode } from '../types/treasury';
+import type { NavViewId } from '../types/alcove';
 import { explorerContractUrl, VAULT_ID } from '../lib/deployment';
 import { formatAddress, formatXlm } from '../lib/format';
-import { describeReason } from '../lib/safety';
 import { pathForView, ROUTES } from '../store/routes';
-import { useTreasury } from '../store/treasuryStore';
+import { useAlcove } from '../store/alcoveStore';
 import { Badge, Button, CopyChip, Modal, ToastStack } from './ui/Primitives';
 
 function AlcoveMark() {
@@ -85,7 +84,7 @@ export function ViewLink({
   onNavigate?: () => void;
   'aria-label'?: string;
 }) {
-  const { activeView, setActiveView } = useTreasury();
+  const { activeView, setActiveView } = useAlcove();
   const handleClick = (e: MouseEvent) => {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
@@ -105,48 +104,8 @@ export function ViewLink({
   );
 }
 
-function NetworkModeToggle({
-  networkMode,
-  onChange,
-}: {
-  networkMode: NetworkMode;
-  onChange: (mode: NetworkMode) => void;
-}) {
-  const options: { mode: NetworkMode; label: string; active: string; dot: string }[] = [
-    { mode: 'testnet', label: 'Live Testnet', active: 'text-[#065F46]', dot: 'bg-[#059669]' },
-    { mode: 'sandbox', label: 'Simulation', active: 'text-[#92400E]', dot: 'bg-[#D97706]' },
-  ];
-  return (
-    <div
-      role="group"
-      aria-label="Data source"
-      className="inline-flex items-center rounded-lg border border-[#E6E5DF] bg-[#F3F2EE] p-0.5"
-    >
-      {options.map(({ mode, label, active, dot }) => {
-        const selected = networkMode === mode;
-        return (
-          <button
-            key={mode}
-            type="button"
-            onClick={() => onChange(mode)}
-            aria-pressed={selected}
-            className={`pressable inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs cursor-pointer ${
-              selected
-                ? `bg-white shadow-xs font-semibold ${active}`
-                : 'font-medium text-[#5C5C58] hover:text-[#111111]'
-            }`}
-          >
-            {selected && <span className={`h-1.5 w-1.5 rounded-full ${dot}`} aria-hidden="true" />}
-            {label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 function WalletButton() {
-  const { wallet, setWalletModalOpen } = useTreasury();
+  const { wallet, setWalletModalOpen } = useAlcove();
   if (!wallet.connected || !wallet.publicKey) {
     return (
       <Button variant="primary" size="sm" onClick={() => setWalletModalOpen(true)}>
@@ -169,7 +128,7 @@ function WalletButton() {
 
 function WalletModal() {
   const { wallet, walletModalOpen, setWalletModalOpen, connectWallet, disconnectWallet } =
-    useTreasury();
+    useAlcove();
   const optionClass =
     'pressable flex w-full items-center justify-between gap-4 rounded-xl border border-[#E6E5DF] bg-[#F7F6F3] p-4 text-left hover:border-[#CFCFC8] hover:bg-[#F2F1EC] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed';
 
@@ -268,15 +227,8 @@ function WalletModal() {
 }
 
 export function Layout({ children }: { children: ReactNode }) {
-  const { activeView, networkMode, setNetworkMode, live, sandbox, toasts, dismissToast } =
-    useTreasury();
+  const { activeView, live, toasts, dismissToast } = useAlcove();
   const [menuOpen, setMenuOpen] = useState(false);
-  const isTestnet = networkMode === 'testnet';
-  const tripReason = isTestnet
-    ? live.oracle && !live.oracle.isSafe
-      ? live.oracle.reasonCode
-      : null
-    : sandbox.tripReason;
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -300,12 +252,6 @@ export function Layout({ children }: { children: ReactNode }) {
         }`}
       >
         {route.label}
-        {route.id === 'oracle' && tripReason && (
-          <>
-            <span className="h-1.5 w-1.5 rounded-full bg-[#DC2626]" aria-hidden="true" />
-            <span className="sr-only">(sweeps stopped)</span>
-          </>
-        )}
       </ViewLink>
     ));
 
@@ -335,9 +281,6 @@ export function Layout({ children }: { children: ReactNode }) {
           </nav>
 
           <div className="flex shrink-0 items-center gap-2.5">
-            <div className="hidden sm:block">
-              <NetworkModeToggle networkMode={networkMode} onChange={setNetworkMode} />
-            </div>
             <WalletButton />
             <button
               type="button"
@@ -352,42 +295,22 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
         </div>
 
-        <div className="flex justify-center border-t border-[#EFECE6] bg-[#FAF9F6] px-4 py-2 sm:hidden">
-          <NetworkModeToggle networkMode={networkMode} onChange={setNetworkMode} />
-        </div>
-
         {menuOpen && (
           <nav
             id="mobile-menu"
             aria-label="Main"
-            className="grid grid-cols-2 gap-1.5 border-t border-[#E6E5DF] bg-white px-4 py-3 sm:px-6 lg:hidden"
+            className="grid grid-cols-3 gap-1.5 border-t border-[#E6E5DF] bg-white px-4 py-3 sm:px-6 lg:hidden"
           >
             {navLinks('px-3 py-2.5 text-sm')}
           </nav>
         )}
       </header>
 
-      {!isTestnet && (
-        <div className="border-b border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]">
+      {live.metrics?.paused && (
+        <div role="status" className="border-b border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]">
           <p className="mx-auto max-w-[1160px] px-4 py-2 text-[13px] sm:px-6">
-            Simulation: sample customers and amounts. Nothing here is on a blockchain.
+            New deposits are paused. Withdrawals still work.
           </p>
-        </div>
-      )}
-
-      {tripReason && (
-        <div role="alert" className="border-b border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]">
-          <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2.5 text-[13px] sm:px-6">
-            <p>
-              Sweeps are stopped. {describeReason(tripReason)} Withdrawals still work.
-            </p>
-            <ViewLink
-              view="oracle"
-              className="shrink-0 font-semibold text-[#B91C1C] underline underline-offset-4 hover:text-[#7F1D1D]"
-            >
-              See the safety check
-            </ViewLink>
-          </div>
         </div>
       )}
 
@@ -413,13 +336,11 @@ export function Layout({ children }: { children: ReactNode }) {
             </a>
           </p>
           <p className="tabular-nums">
-            {!isTestnet
-              ? 'Simulation'
-              : live.status === 'error'
-                ? 'Stellar Testnet could not be read. Retrying.'
-                : live.ledger === null
-                  ? 'Reading Stellar Testnet…'
-                  : `Stellar Testnet ledger ${live.ledger.toLocaleString('en-US')}`}
+            {live.status === 'error'
+              ? 'Stellar Testnet could not be read. Retrying.'
+              : live.ledger === null
+                ? 'Reading Stellar Testnet…'
+                : `Stellar Testnet ledger ${live.ledger.toLocaleString('en-US')}`}
           </p>
         </div>
       </footer>

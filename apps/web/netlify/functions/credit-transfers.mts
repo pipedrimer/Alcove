@@ -12,8 +12,8 @@ import { env, errorText, json, readContract, sendContractCall } from '../lib/ste
  * each transfer once and never credits more than it received.
  */
 
-const VAULT_ID = deployments.contracts.omnibusVault.contractId;
-const TOKEN_ID = deployments.externalContracts.nativeXlmSac;
+const VAULT_ID = deployments.vault.contractId;
+const TOKEN_ID = deployments.asset.contractId;
 /** About 11 hours. A missed run is caught up by the next one. */
 const LOOKBACK_LEDGERS = 8_000;
 /** 0.01 XLM. Smaller transfers cost more to credit than they are worth. */
@@ -134,7 +134,6 @@ export default async function handler(_req: Request): Promise<Response> {
   return json(summary, failed.length === 0 ? 200 : 502);
 }
 
-/** Never on minute 0 or 30: the oracle keeper signs with the same account then. */
 export const config = {
-  schedule: '2-57/5 * * * *',
+  schedule: '*/5 * * * *',
 };

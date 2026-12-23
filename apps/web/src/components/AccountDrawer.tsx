@@ -1,11 +1,10 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { formatAddress, formatUsd, formatXlm } from '../lib/format';
+import { formatAddress, formatXlm } from '../lib/format';
 import { parseXlm, stroopsToDecimal } from '../lib/sorobanTestnet';
-import { accountValue } from '../store/sandbox';
-import { useTreasury } from '../store/treasuryStore';
-import type { SandboxAccount, TestnetAccount } from '../types/treasury';
+import { useAlcove } from '../store/alcoveStore';
+import type { Account } from '../types/alcove';
 import { HoldList } from './Holds';
-import { Button, CopyChip, Drawer, Field, INPUT_CLASS, QrCode, SourceTag } from './ui/Primitives';
+import { Button, CopyChip, Drawer, Field, INPUT_CLASS, QrCode } from './ui/Primitives';
 
 type Action = 'deposit' | 'withdraw' | 'hold';
 
@@ -58,7 +57,6 @@ function ActionTabs({
 }
 
 function AmountForm({
-  unit,
   presets,
   max,
   validate,
@@ -67,7 +65,6 @@ function AmountForm({
   onSubmit,
   children,
 }: {
-  unit: string;
   presets: string[];
   max: string | null;
   validate: (raw: string) => string | null;
@@ -87,7 +84,7 @@ function AmountForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
-      <Field label={`Amount in ${unit}`} error={error}>
+      <Field label="Amount in XLM" error={error}>
         {(id, describedBy) => (
           <input
             id={id}
@@ -105,7 +102,7 @@ function AmountForm({
       <div className="flex flex-wrap gap-2">
         {presets.map((p) => (
           <Button key={p} size="sm" onClick={() => setRaw(p)}>
-            {Number(p).toLocaleString('en-US')} {unit}
+            {p} XLM
           </Button>
         ))}
         {max !== null && (
@@ -128,7 +125,7 @@ function AmountForm({
   );
 }
 
-function TestnetActions({ account }: { account: TestnetAccount }) {
+function AccountActions({ account }: { account: Account }) {
   const {
     wallet,
     setWalletModalOpen,
@@ -139,7 +136,7 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
     liveWithdraw,
     livePlaceHold,
     refreshLive,
-  } = useTreasury();
+  } = useAlcove();
   const [action, setAction] = useState<Action>('deposit');
   const [holdSeconds, setHoldSeconds] = useState(HOLD_LENGTHS[1].seconds);
   const state = liveAccounts[account.muxId];
@@ -160,7 +157,7 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
       <div>
         <dt className="text-xs text-[#5C5C58]">Balance</dt>
         <dd className="mt-1 text-lg font-semibold tabular-nums break-words">
-          {formatXlm(Number(state.valueStroops) / 1e7)}
+          {formatXlm(Number(state.balanceStroops) / 1e7)}
         </dd>
       </div>
       <div>
@@ -178,7 +175,7 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
           <div>
             <dt className="text-xs text-[#5C5C58]">On hold for orders</dt>
             <dd className="mt-1 text-sm font-semibold tabular-nums">
-              {formatXlm(Number(state.valueStroops - state.availableStroops) / 1e7)}
+              {formatXlm(Number(state.balanceStroops - state.availableStroops) / 1e7)}
             </dd>
           </div>
           <div>
@@ -266,7 +263,7 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
       )}
       {current !== 'deposit' && state.availableStroops === 0n ? (
         <p className="text-sm text-[#5C5C58]">
-          {state.valueStroops > 0n
+          {state.balanceStroops > 0n
             ? 'Everything here is on hold for orders.'
             : current === 'hold'
               ? 'Deposit first, then place an order.'
@@ -275,7 +272,6 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
       ) : (
         <AmountForm
           key={current}
-          unit="XLM"
           presets={current === 'deposit' ? ['5', '10', '25'] : []}
           max={current === 'withdraw' ? stroopsToDecimal(state.availableStroops) : null}
           validate={validate}
@@ -329,68 +325,15 @@ function TestnetActions({ account }: { account: TestnetAccount }) {
         This sends a real Testnet transaction. The XLM has no money value.
       </p>
       {isOwner && (
-        <HoldList account={account} holds={state.holds} valueStroops={state.valueStroops} />
+        <HoldList account={account} holds={state.holds} balanceStroops={state.balanceStroops} />
       )}
     </div>
   );
 }
 
-function SandboxActions({ account }: { account: SandboxAccount }) {
-  const { sandbox, simDeposit, simWithdraw } = useTreasury();
-  const [action, setAction] = useState<Action>('deposit');
-  const value = accountValue(sandbox, account);
-  const maxUsd = (Math.floor(value * 100) / 100).toFixed(2);
-
-  const validate = (raw: string): string | null => {
-    if (!/^\d+(\.\d{1,2})?$/.test(raw.trim()) || Number(raw) <= 0) {
-      return 'Enter an amount above 0 with up to 2 decimals.';
-    }
-    if (action === 'withdraw' && Number(raw) > Number(maxUsd)) {
-      return `The account holds ${formatUsd(Number(maxUsd))}.`;
-    }
-    if (Number(raw) > 1e9) return 'Enter a smaller amount.';
-    return null;
-  };
-
-  return (
-    <div className="space-y-4">
-      <dl className="grid grid-cols-2 gap-4 rounded-xl border border-[#E6E5DF] bg-[#F7F6F3] p-4">
-        <div>
-          <dt className="text-xs text-[#5C5C58]">Balance</dt>
-          <dd className="mt-1 text-lg font-semibold tabular-nums">{formatUsd(value)}</dd>
-        </div>
-        <div>
-          <dt className="text-xs text-[#5C5C58]">Yield so far</dt>
-          <dd className="mt-1 text-lg font-semibold tabular-nums">
-            {formatUsd(Math.max(0, value - account.netDeposits))}
-          </dd>
-        </div>
-      </dl>
-      <ActionTabs actions={['deposit', 'withdraw']} action={action} onChange={setAction} />
-      <AmountForm
-        key={action}
-        unit="USD"
-        presets={action === 'deposit' ? ['1000', '5000', '25000'] : []}
-        max={action === 'withdraw' && value >= 0.01 ? maxUsd : null}
-        validate={validate}
-        busy={false}
-        submitLabel={action === 'deposit' ? 'Simulate deposit' : 'Simulate withdrawal'}
-        onSubmit={(raw) => {
-          (action === 'deposit' ? simDeposit : simWithdraw)(account.muxId, Number(raw));
-          return true;
-        }}
-      />
-    </div>
-  );
-}
-
 export function AccountDrawer({ muxId, onClose }: { muxId: string | null; onClose: () => void }) {
-  const { networkMode, testnetAccounts, liveAccounts, sandbox } = useTreasury();
-  const testnet =
-    networkMode === 'testnet' ? testnetAccounts.find((a) => a.muxId === muxId) : undefined;
-  const simulated =
-    networkMode === 'sandbox' ? sandbox.accounts.find((a) => a.muxId === muxId) : undefined;
-  const account = testnet ?? simulated;
+  const { accounts, liveAccounts } = useAlcove();
+  const account = accounts.find((a) => a.muxId === muxId);
 
   useEffect(() => {
     if (muxId && !account) onClose();
@@ -406,38 +349,27 @@ export function AccountDrawer({ muxId, onClose }: { muxId: string | null; onClos
       subtitle={`Account #${account.muxId}`}
     >
       <div className="space-y-6">
-        <SourceTag mode={networkMode} />
-        {testnet && <TestnetActions key={testnet.muxId} account={testnet} />}
-        {simulated && <SandboxActions key={simulated.muxId} account={simulated} />}
+        <AccountActions key={account.muxId} account={account} />
 
         <section className="border-t border-[#E6E5DF] pt-6">
           <h3 className="text-sm font-semibold">Deposit address</h3>
-          {testnet ? (
-            <>
-              <div className="mt-3 flex flex-col gap-4 sm:flex-row">
-                <QrCode value={account.wAddress} size={168} />
-                <div className="min-w-0 space-y-3">
-                  <p className="font-mono text-xs leading-relaxed break-all">{account.wAddress}</p>
-                  <CopyChip value={account.wAddress} display="Copy address" />
-                </div>
-              </div>
-              {liveAccounts[account.muxId]?.owner ? (
-                <p className="mt-4 text-xs leading-relaxed text-[#5C5C58]">
-                  Any Testnet wallet that accepts W... addresses can also send XLM here directly. The
-                  team&apos;s service checks for such transfers every 5 minutes and credits them.
-                  Send at least 0.01 XLM.
-                </p>
-              ) : (
-                <p className="mt-4 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2.5 text-xs leading-relaxed text-[#92400E]">
-                  Nobody owns this address yet. Do not pay it from an exchange: the exchange&apos;s
-                  wallet would become the owner of the money.
-                </p>
-              )}
-            </>
+          <div className="mt-3 flex flex-col gap-4 sm:flex-row">
+            <QrCode value={account.wAddress} size={168} />
+            <div className="min-w-0 space-y-3">
+              <p className="font-mono text-xs leading-relaxed break-all">{account.wAddress}</p>
+              <CopyChip value={account.wAddress} display="Copy address" />
+            </div>
+          </div>
+          {liveAccounts[account.muxId]?.owner ? (
+            <p className="mt-4 text-xs leading-relaxed text-[#5C5C58]">
+              Any Testnet wallet that accepts W... addresses can also send XLM here directly. Our
+              service checks for such transfers every 5 minutes and credits them. Send at least 0.01
+              XLM.
+            </p>
           ) : (
-            <p className="mt-2 text-sm leading-relaxed text-[#5C5C58]">
-              The simulation takes no deposits from outside, so it shows no address to pay. Switch to
-              Live Testnet to create a real one.
+            <p className="mt-4 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2.5 text-xs leading-relaxed text-[#92400E]">
+              Nobody owns this address yet. Do not pay it from an exchange: the exchange&apos;s
+              wallet would become the owner of the money.
             </p>
           )}
         </section>

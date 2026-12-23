@@ -1,67 +1,38 @@
 import { useMemo, useState } from 'react';
 import { PROOF_TRANSACTIONS } from '../lib/deployment';
-import { formatDate, formatRelativeTime, formatUsd, formatXlm } from '../lib/format';
-import { useTreasury } from '../store/treasuryStore';
-import type { SettlementEventType } from '../types/treasury';
+import { formatDate, formatRelativeTime, formatXlm } from '../lib/format';
+import { useAlcove } from '../store/alcoveStore';
+import type { ActivityType } from '../types/alcove';
 import { TxLink } from './ui/Primitives';
 
-const FILTERS: { label: string; types: SettlementEventType[] | null }[] = [
+const FILTERS: { label: string; types: ActivityType[] | null }[] = [
   { label: 'All', types: null },
-  { label: 'Deposits', types: ['deposit', 'claim', 'transfer', 'bridge', 'spawn'] },
+  { label: 'Money in', types: ['deposit', 'transfer'] },
+  { label: 'Orders', types: ['hold', 'collect', 'release'] },
   { label: 'Withdrawals', types: ['withdraw'] },
-  { label: 'Holds', types: ['hold', 'collect', 'release'] },
-  { label: 'Yield', types: ['sweep', 'harvest', 'fund'] },
-  { label: 'Safety', types: ['oracle_trip', 'oracle_reset'] },
 ];
 
 interface Row {
   id: string;
-  type: SettlementEventType;
+  type: ActivityType;
   title: string;
   when: string;
   amount?: string;
-  hash?: string;
-  blocked?: boolean;
+  hash: string;
 }
 
-const SIGN: Partial<Record<SettlementEventType, string>> = {
+const SIGN: Partial<Record<ActivityType, string>> = {
   deposit: '+',
-  bridge: '+',
-  harvest: '+',
   withdraw: '−',
   collect: '−',
 };
 
-/**
- * Testnet mode lists confirmed transactions only, each with an explorer link.
- * Simulated events have no hash and therefore no link.
- */
-export function ActivityList({
-  types,
-  limit = 6,
-  recordedOnly = false,
-}: {
-  /** Fixed selection. Without it the reader can filter. */
-  types?: SettlementEventType[];
-  limit?: number;
-  /** Leaves out transactions sent from this browser. */
-  recordedOnly?: boolean;
-}) {
-  const { networkMode, liveEvents, sandbox } = useTreasury();
+/** Lists confirmed transactions only, each with an explorer link. */
+export function ActivityList({ limit = 6 }: { limit?: number }) {
+  const { liveEvents } = useAlcove();
   const [filter, setFilter] = useState(FILTERS[0]);
-  const wanted = types ?? filter.types;
 
   const rows = useMemo<Row[]>(() => {
-    if (networkMode === 'sandbox') {
-      return sandbox.events.map((e) => ({
-        id: e.id,
-        type: e.type,
-        title: e.title,
-        when: formatRelativeTime(e.timestamp),
-        amount: e.amountUsd === undefined ? undefined : formatUsd(e.amountUsd),
-        blocked: e.blocked,
-      }));
-    }
     const own: Row[] = liveEvents.map((e) => ({
       id: e.id,
       type: e.type,
@@ -78,14 +49,13 @@ export function ActivityList({
       amount: p.amountXlm === undefined ? undefined : formatXlm(p.amountXlm),
       hash: p.hash,
     }));
-    return recordedOnly ? recorded : [...own, ...recorded];
-  }, [liveEvents, networkMode, recordedOnly, sandbox.events]);
+    return [...own, ...recorded];
+  }, [liveEvents]);
 
-  const visible = rows.filter((r) => !wanted || wanted.includes(r.type)).slice(0, limit);
+  const visible = rows.filter((r) => !filter.types || filter.types.includes(r.type)).slice(0, limit);
 
   return (
     <div>
-      {!types && (
         <div role="group" aria-label="Filter activity" className="mb-2 flex flex-wrap gap-1">
           {FILTERS.map((f) => (
             <button
@@ -103,12 +73,9 @@ export function ActivityList({
             </button>
           ))}
         </div>
-      )}
       {visible.length === 0 ? (
         <p className="py-6 text-sm text-[#5C5C58]">
-          {networkMode === 'sandbox'
-            ? 'Nothing yet. Actions you take in the simulation appear here.'
-            : 'No matching transactions yet.'}
+          No matching transactions yet.
         </p>
       ) : (
         <ul className="divide-y divide-[#F0EFEA]">
@@ -118,16 +85,15 @@ export function ActivityList({
                 <p className="text-sm font-medium text-[#111111]">{row.title}</p>
                 <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-[#6B6B66]">
                   <span>{row.when}</span>
-                  {row.hash && <TxLink hash={row.hash} />}
+                  <TxLink hash={row.hash} />
                 </p>
               </div>
-              <span
-                className={`shrink-0 text-right font-mono text-[13px] font-medium tabular-nums ${
-                  row.blocked ? 'text-[#B91C1C]' : 'text-[#111111]'
-                }`}
-              >
-                {row.amount ? `${SIGN[row.type] ?? ''}${row.amount}` : row.blocked ? 'Stopped' : ''}
-              </span>
+              {row.amount && (
+                <span className="shrink-0 text-right font-mono text-[13px] font-medium tabular-nums text-[#111111]">
+                  {SIGN[row.type] ?? ''}
+                  {row.amount}
+                </span>
+              )}
             </li>
           ))}
         </ul>

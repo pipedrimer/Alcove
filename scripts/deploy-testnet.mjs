@@ -1,36 +1,18 @@
 #!/usr/bin/env node
 /**
- * Alcove — Live Stellar Testnet Deployment & On-Chain Verification Script
+ * Deploys the Alcove vault to Stellar Testnet and records transactions that anyone can check.
  *
- * Self-contained Node.js ES module (Node >= 22.12, zero external npm dependencies)
- * that wraps `bin/stellar.exe` (or `stellar` on PATH) + Stellar Testnet Friendbot
- * + Soroban RPC JSON-RPC.
+ * Needs Node >= 22.12, the Stellar CLI (`bin/stellar` or on PATH) and a built contract
+ * (`stellar contract build`). No npm packages.
  *
- * Capabilities:
- *  1. Generates or loads `.env.testnet` keypairs (DEPLOYER, GUARDIAN, DEPOSITOR)
- *     and funds them automatically via Stellar Testnet Friendbot.
- *  2. Discovers compiled `.wasm` artifacts for `oracle_guard`, `yield_adapter`,
- *     and `omnibus_vault`.
- *  3. Uploads WASMs & deploys all 3 contracts to live Stellar Testnet.
- *  4. Initializes all 3 contracts with cross-linked Contract IDs.
- *  5. Executes real live Testnet verification transactions:
- *       - Set healthy SEP-40 demo feeds on `oracle_guard`
- *       - Deposit into `omnibus_vault` via CAP-0084 `W...` MuxedAddress (the depositor
- *         becomes the account owner; the vault auto-sweeps 90% into `yield_adapter`)
- *       - Approve a hold for one order, then collect part of it as the platform
- *       - Claim an account, pay it from another wallet with a plain transfer, credit that transfer
- *       - Harvest the interest earned in the Blend pool
- *       - Feed diverging prices so `oracle_guard.check_safety` trips by itself
- *       - Withdraw while tripped, signed by the depositor, then restore & reset the guard
- *  6. Writes all Contract IDs, WASM hashes, CAP-0084 `W...` muxed demo address,
- *     and verified Transaction Hashes + Stellar Expert URLs to `config/deployments.json`.
+ *  1. Creates or loads Testnet keys in `.env.testnet` (gitignored) and funds them with Friendbot.
+ *  2. Uploads and deploys the vault. The constructor runs in the deployment transaction.
+ *  3. Sends the recorded flow: claim, deposit, order, collection, a hold that expires, a
+ *     withdrawal while deposits are paused, and a plain transfer from another wallet.
+ *  4. Builds, but does not send, calls the vault must refuse. `verify-testnet.mjs` tries them.
+ *  5. Writes everything to `config/deployments.json`, which the website and the scripts read.
  *
- * Usage:
- *   node scripts/deploy-testnet.mjs                 # Full deploy + live verification
- *   node scripts/deploy-testnet.mjs --fund-only     # Generate & Friendbot-fund accounts only
- *   node scripts/deploy-testnet.mjs --fresh         # Force new Testnet keypairs
- *   node scripts/deploy-testnet.mjs --skip-demo-txs # Deploy & init only
- *   node scripts/deploy-testnet.mjs --asset <C...>  # Override vault asset SAC
+ * Usage: node scripts/deploy-testnet.mjs [--fresh]     --fresh makes new keys
  */
 
 import crypto from 'node:crypto';
@@ -39,32 +21,30 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const REPO_ROOT = path.resolve(__dirname, '..');
-
-const ENV_TESTNET_PATH = path.join(REPO_ROOT, '.env.testnet');
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ENV_PATH = path.join(REPO_ROOT, '.env.testnet');
 const DEPLOYMENTS_PATH = path.join(REPO_ROOT, 'config', 'deployments.json');
+const WASM_PATH = 'target/wasm32v1-none/release/alcove_vault.wasm';
 
-const RPC_URL = process.env.STELLAR_RPC_URL || 'https://soroban-testnet.stellar.org';
-const HORIZON_URL = process.env.STELLAR_HORIZON_URL || 'https://horizon-testnet.stellar.org';
+const RPC_URL = 'https://soroban-testnet.stellar.org';
+const HORIZON_URL = 'https://horizon-testnet.stellar.org';
 const FRIENDBOT_URL = 'https://friendbot.stellar.org';
-const NETWORK_PASSPHRASE =
-  process.env.STELLAR_NETWORK_PASSPHRASE || 'Test SDF Network ; September 2015';
+const NETWORK_PASSPHRASE = 'Test SDF Network ; September 2015';
 const EXPLORER_BASE = 'https://stellar.expert/explorer/testnet';
+/** The token contract of Testnet XLM. */
+const XLM_CONTRACT = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC';
 
-// Well-known Stellar Testnet Protocol 30 ecosystem contracts
-const NATIVE_XLM_SAC = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC';
-const TESTNET_USDC_SAC = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA';
-const CCTP_FORWARDER_CONTRACT = 'CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ';
-const BLEND_TESTNET_V2_POOL = 'CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF';
-const REFLECTOR_EXTERNAL_ORACLE = 'CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63';
-const REFLECTOR_STELLAR_DEX_ORACLE = 'CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQXOQHRGHK4D6HLP';
+/** The account of the recorded order flow. */
+const MAIN_ACCOUNT = '1001';
+/** Claimed first, then paid by someone else with a plain transfer. */
+const CLAIMED_ACCOUNT = '2001';
+const ORDER = '5001';
+const EXPIRING_ORDER = '5002';
+const EXPIRING_HOLD_SECS = 90;
 
-/** Account used to show ownership: claimed first, then paid by someone else. */
-const CLAIMED_ACCOUNT_ID = '2001';
-/** The platform's order number in the recorded hold. */
-const DEMO_ORDER_ID = '5001';
+const xlm = (amount) => String(amount * 10_000_000);
+const now = () => Math.floor(Date.now() / 1000);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // ============================================================================
 // Pure-Node SEP-23 / CAP-0084 StrKey & Ed25519 Keypair Utilities
@@ -182,33 +162,8 @@ function encodeMuxedContractAddress(contractId, muxedId) {
 }
 
 // ============================================================================
-// CLI Argument & Environment Parsing
+// Keys and accounts
 // ============================================================================
-function parseArgs(argv) {
-  const opts = {
-    fundOnly: false,
-    fresh: false,
-    skipDemoTxs: false,
-    asset: process.env.VAULT_ASSET_CONTRACT || NATIVE_XLM_SAC,
-    subAccountId: '1001',
-    oracleWasm: null,
-    yieldWasm: null,
-    vaultWasm: null,
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === '--fund-only') opts.fundOnly = true;
-    else if (arg === '--fresh') opts.fresh = true;
-    else if (arg === '--skip-demo-txs') opts.skipDemoTxs = true;
-    else if (arg === '--asset' && argv[i + 1]) opts.asset = argv[++i];
-    else if (arg === '--sub-account-id' && argv[i + 1]) opts.subAccountId = argv[++i];
-    else if (arg === '--oracle-wasm' && argv[i + 1]) opts.oracleWasm = argv[++i];
-    else if (arg === '--yield-wasm' && argv[i + 1]) opts.yieldWasm = argv[++i];
-    else if (arg === '--vault-wasm' && argv[i + 1]) opts.vaultWasm = argv[++i];
-  }
-  return opts;
-}
-
 function readDotEnv(filePath) {
   const map = {};
   if (!fs.existsSync(filePath)) return map;
@@ -238,7 +193,7 @@ function writeDotEnv(filePath, entries) {
 }
 
 // ============================================================================
-// Stellar CLI Wrapper & Soroban RPC / Horizon Helpers
+// Stellar CLI, RPC and Horizon
 // ============================================================================
 function resolveStellarCli() {
   const candidates = [
@@ -419,162 +374,6 @@ async function runStellar(cliBin, args, { sourcePublicKey = null, label = '' } =
   return { stdout, stderr, txHash, ledger };
 }
 
-// ============================================================================
-// WASM Artifact Discovery
-// ============================================================================
-function findWasm(contractName, overridePath) {
-  if (overridePath) {
-    const resolved = path.resolve(REPO_ROOT, overridePath);
-    if (!fs.existsSync(resolved)) {
-      throw new Error(`Specified WASM for ${contractName} not found: ${resolved}`);
-    }
-    return resolved;
-  }
-
-  const candidates = [
-    // `stellar contract build` writes to the workspace target directory, so look there first
-    path.join(REPO_ROOT, 'target', 'wasm32v1-none', 'release', `${contractName}.wasm`),
-    path.join(REPO_ROOT, 'contracts', 'target', 'wasm32v1-none', 'release', `${contractName}.wasm`),
-    path.join(REPO_ROOT, 'contracts', 'target', 'wasm32-unknown-unknown', 'release', `${contractName}.wasm`),
-    path.join(REPO_ROOT, 'contracts', contractName, 'target', 'wasm32v1-none', 'release', `${contractName}.wasm`),
-    path.join(REPO_ROOT, 'contracts', contractName, 'target', 'wasm32-unknown-unknown', 'release', `${contractName}.wasm`),
-    path.join(REPO_ROOT, 'target', 'wasm32-unknown-unknown', 'release', `${contractName}.wasm`),
-  ];
-
-  for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
-  }
-  return null;
-}
-
-function relativeUnix(absPath) {
-  return path.relative(REPO_ROOT, absPath).replace(/\\/g, '/');
-}
-
-// ============================================================================
-// Contract Upload, Deploy & Live Testnet Execution
-// ============================================================================
-async function uploadAndDeploy(cliBin, name, wasmPath, deployer) {
-  console.log(`\n[deploy] Uploading ${name} (${relativeUnix(wasmPath)})...`);
-  const upload = await runStellar(
-    cliBin,
-    [
-      'contract',
-      'upload',
-      '--wasm',
-      wasmPath,
-      '--source-account',
-      deployer.secretKey,
-      '--rpc-url',
-      RPC_URL,
-      '--network-passphrase',
-      NETWORK_PASSPHRASE,
-    ],
-    { sourcePublicKey: deployer.publicKey, label: `upload ${name}` }
-  );
-  const wasmHash = upload.stdout.split(/\r?\n/).pop().trim();
-  console.log(`  wasmHash   : ${wasmHash}`);
-  if (upload.txHash) console.log(`  uploadTx   : ${upload.txHash}`);
-
-  console.log(`[deploy] Deploying ${name} instance on Stellar Testnet...`);
-  const deploy = await runStellar(
-    cliBin,
-    [
-      'contract',
-      'deploy',
-      '--wasm-hash',
-      wasmHash,
-      '--source-account',
-      deployer.secretKey,
-      '--rpc-url',
-      RPC_URL,
-      '--network-passphrase',
-      NETWORK_PASSPHRASE,
-    ],
-    { sourcePublicKey: deployer.publicKey, label: `deploy ${name}` }
-  );
-  const contractId = deploy.stdout.split(/\r?\n/).pop().trim();
-  const explorerUrl = `${EXPLORER_BASE}/contract/${contractId}`;
-  console.log(`  contractId : ${contractId}`);
-  console.log(`  explorer   : ${explorerUrl}`);
-  if (deploy.txHash) console.log(`  deployTx   : ${deploy.txHash}`);
-
-  return {
-    contractId,
-    wasmHash,
-    wasmPath: relativeUnix(wasmPath),
-    uploadTxHash: upload.txHash,
-    uploadLedger: upload.ledger,
-    deployTxHash: deploy.txHash,
-    deployLedger: deploy.ledger,
-    explorerUrl,
-  };
-}
-
-async function invokeContract(
-  cliBin,
-  { contractId, fn, fnArgs = [], signer, label, send = 'yes' }
-) {
-  const cliArgs = [
-    'contract',
-    'invoke',
-    '--id',
-    contractId,
-    '--source-account',
-    signer.secretKey,
-    '--rpc-url',
-    RPC_URL,
-    '--network-passphrase',
-    NETWORK_PASSPHRASE,
-    '--send',
-    send,
-    // Interest accrues every ledger, so a call can cost slightly more than its simulation did.
-    '--instruction-leeway',
-    '2000000',
-    '--',
-    fn,
-    ...fnArgs,
-  ];
-  console.log(`\n[tx] ${label} -> ${fn}(${fnArgs.join(' ')})`);
-  const res = await runStellar(cliBin, cliArgs, {
-    sourcePublicKey: send === 'yes' ? signer.publicKey : null,
-    label: `${label} (${fn})`,
-  });
-  console.log(`  result : ${res.stdout || '(void)'}`);
-  if (res.txHash) {
-    console.log(`  txHash : ${res.txHash}`);
-    console.log(`  link   : ${EXPLORER_BASE}/tx/${res.txHash}`);
-  }
-  return res;
-}
-
-function recordTx(
-  transactions,
-  { step, label, contract, fn, txHash, ledger, result, amountXlm, status = 'SUCCESS' }
-) {
-  transactions.push({
-    name: step,
-    label,
-    contract,
-    function: fn,
-    hash: txHash || null,
-    ledger: ledger || null,
-    ...(amountXlm !== undefined ? { amountXlm } : {}),
-    status,
-    result: result || null,
-    explorerUrl: txHash ? `${EXPLORER_BASE}/tx/${txHash}` : null,
-    timestamp: new Date().toISOString(),
-  });
-}
-
-function saveDeployments(data) {
-  fs.mkdirSync(path.dirname(DEPLOYMENTS_PATH), { recursive: true });
-  fs.writeFileSync(DEPLOYMENTS_PATH, JSON.stringify(data, null, 2) + '\n', 'utf8');
-}
-
-// ============================================================================
-// Main Orchestrator
-// ============================================================================
 /** The symbol `transfer` as base64 XDR, the form in which RPC filters event topics. */
 const TRANSFER_TOPIC = 'AAAADwAAAAh0cmFuc2Zlcg==';
 
@@ -597,676 +396,216 @@ async function findTransferEventIndex(tx, tokenContract) {
   throw new Error(`No transfer event found for ${tx.txHash}`);
 }
 
+// ============================================================================
+// Deployment
+// ============================================================================
+function stellar(cli, args, { signer, label }) {
+  return runStellar(
+    cli,
+    [
+      ...args.slice(0, 2),
+      '--source-account', signer.secretKey,
+      '--rpc-url', RPC_URL,
+      '--network-passphrase', NETWORK_PASSPHRASE,
+      ...args.slice(2),
+    ],
+    { sourcePublicKey: signer.publicKey, label }
+  );
+}
+
+const lastLine = (text) => text.split(/\r?\n/).pop().trim();
+const flags = (args) => Object.entries(args).flatMap(([key, value]) => [`--${key}`, String(value)]);
+
 async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const fresh = process.argv.includes('--fresh');
+  const { protocolVersion } = await rpcCall('getLatestLedger');
 
-  console.log('================================================================');
-  console.log('  Alcove — Stellar Testnet Live Deployment & Verification');
-  console.log('================================================================');
-  console.log(`  RPC URL    : ${RPC_URL}`);
-  console.log(`  Horizon    : ${HORIZON_URL}`);
-  console.log(`  Asset SAC  : ${opts.asset}`);
-
-  // 1. Verify live Testnet RPC connectivity
-  const latestLedger = await rpcCall('getLatestLedger');
-  console.log(
-    `  Live Ledger: #${latestLedger.sequence} (protocol v${latestLedger.protocolVersion})`
+  // 1. Keys. The admin, the operator, the customer and the shop are four different wallets.
+  const saved = fresh ? {} : readDotEnv(ENV_PATH);
+  const keypair = (name) =>
+    saved[`${name}_PUBLIC_KEY`] && saved[`${name}_SECRET_KEY`]
+      ? { publicKey: saved[`${name}_PUBLIC_KEY`], secretKey: saved[`${name}_SECRET_KEY`] }
+      : generateStellarKeypair();
+  const admin = keypair('DEPLOYER');
+  const operator = keypair('GUARDIAN');
+  const customer = keypair('DEPOSITOR');
+  const shop = keypair('SHOP');
+  const roles = { DEPLOYER: admin, GUARDIAN: operator, DEPOSITOR: customer, SHOP: shop };
+  for (const [name, { publicKey }] of Object.entries(roles)) await fundViaFriendbot(name, publicKey);
+  writeDotEnv(
+    ENV_PATH,
+    Object.fromEntries(
+      Object.entries(roles).flatMap(([name, k]) => [
+        [`${name}_PUBLIC_KEY`, k.publicKey],
+        [`${name}_SECRET_KEY`, k.secretKey],
+      ])
+    )
   );
 
-  // 2. Load or generate Testnet keypairs (.env.testnet)
-  const existingEnv = opts.fresh ? {} : readDotEnv(ENV_TESTNET_PATH);
-  const deployer =
-    existingEnv.DEPLOYER_PUBLIC_KEY && existingEnv.DEPLOYER_SECRET_KEY
-      ? { publicKey: existingEnv.DEPLOYER_PUBLIC_KEY, secretKey: existingEnv.DEPLOYER_SECRET_KEY }
-      : generateStellarKeypair();
-  const guardian =
-    existingEnv.GUARDIAN_PUBLIC_KEY && existingEnv.GUARDIAN_SECRET_KEY
-      ? { publicKey: existingEnv.GUARDIAN_PUBLIC_KEY, secretKey: existingEnv.GUARDIAN_SECRET_KEY }
-      : generateStellarKeypair();
-  const depositor =
-    existingEnv.DEPOSITOR_PUBLIC_KEY && existingEnv.DEPOSITOR_SECRET_KEY
-      ? { publicKey: existingEnv.DEPOSITOR_PUBLIC_KEY, secretKey: existingEnv.DEPOSITOR_SECRET_KEY }
-      : generateStellarKeypair();
-
-  console.log('\n[accounts] Ensuring Testnet accounts are funded via Friendbot...');
-  const deployerFund = await fundViaFriendbot('deployer', deployer.publicKey);
-  const guardianFund = await fundViaFriendbot('guardian', guardian.publicKey);
-  const depositorFund = await fundViaFriendbot('depositor', depositor.publicKey);
-
-  const envPayload = {
-    STELLAR_RPC_URL: RPC_URL,
-    STELLAR_NETWORK_PASSPHRASE: `"${NETWORK_PASSPHRASE}"`,
-    VAULT_ASSET_CONTRACT: opts.asset,
-    DEPLOYER_PUBLIC_KEY: deployer.publicKey,
-    DEPLOYER_SECRET_KEY: deployer.secretKey,
-    GUARDIAN_PUBLIC_KEY: guardian.publicKey,
-    GUARDIAN_SECRET_KEY: guardian.secretKey,
-    DEPOSITOR_PUBLIC_KEY: depositor.publicKey,
-    DEPOSITOR_SECRET_KEY: depositor.secretKey,
-  };
-  writeDotEnv(ENV_TESTNET_PATH, envPayload);
-  console.log(`[env] Saved Testnet credentials to ${relativeUnix(ENV_TESTNET_PATH)} (gitignored).`);
-
-  // Load existing deployments.json base so we preserve defaults
-  const deployments = fs.existsSync(DEPLOYMENTS_PATH)
-    ? JSON.parse(fs.readFileSync(DEPLOYMENTS_PATH, 'utf8'))
-    : {};
-
-  deployments.network = 'testnet';
-  deployments.rpcUrl = RPC_URL;
-  deployments.horizonUrl = HORIZON_URL;
-  deployments.networkPassphrase = NETWORK_PASSPHRASE;
-  deployments.explorerBaseUrl = EXPLORER_BASE;
-  deployments.protocolVersion = latestLedger.protocolVersion;
-  deployments.assetContractId = opts.asset;
-  deployments.cctpForwarderContractId = CCTP_FORWARDER_CONTRACT;
-  deployments.usdcSacContractId = TESTNET_USDC_SAC;
-  deployments.accounts = {
-    deployer: deployer.publicKey,
-    guardian: guardian.publicKey,
-    depositor: depositor.publicKey,
-  };
-  deployments.externalContracts = {
-    usdcSac: TESTNET_USDC_SAC,
-    nativeXlmSac: NATIVE_XLM_SAC,
-    cctpForwarder: CCTP_FORWARDER_CONTRACT,
-    blendTestnetV2Pool: BLEND_TESTNET_V2_POOL,
-    reflectorExternalOracle: REFLECTOR_EXTERNAL_ORACLE,
-    reflectorStellarDexOracle: REFLECTOR_STELLAR_DEX_ORACLE,
-  };
-
-  if (opts.fundOnly) {
-    deployments.status = deployments.vaultContractId ? deployments.status : 'accounts_funded';
-    saveDeployments(deployments);
-    console.log('\n[done] --fund-only complete. Accounts funded & recorded in config/deployments.json.');
-    return;
-  }
-
-  // 3. Check Stellar CLI availability
   const cli = resolveStellarCli();
-  if (!cli) {
-    throw new Error(
-      'stellar-cli binary not found in bin/stellar.exe or PATH. Install stellar-cli first.'
-    );
-  }
-  console.log(`\n[cli] Using ${cli.bin} (${cli.version})`);
+  if (!cli) throw new Error('Stellar CLI not found in bin/ or on PATH.');
+  const wasmFile = path.join(REPO_ROOT, WASM_PATH);
+  if (!fs.existsSync(wasmFile)) throw new Error(`Run \`stellar contract build\` first: no ${WASM_PATH}`);
 
-  // 4. Discover compiled WASM artifacts
-  const wasmPaths = {
-    oracleGuard: findWasm('oracle_guard', opts.oracleWasm),
-    yieldAdapter: findWasm('yield_adapter', opts.yieldWasm),
-    omnibusVault: findWasm('omnibus_vault', opts.vaultWasm),
-  };
+  // 2. Upload and deploy
+  const upload = await stellar(cli.bin, ['contract', 'upload', '--wasm', wasmFile], {
+    signer: admin,
+    label: 'upload',
+  });
+  const wasmHash = lastLine(upload.stdout);
+  const deployed = await stellar(
+    cli.bin,
+    [
+      'contract', 'deploy', '--wasm-hash', wasmHash, '--',
+      ...flags({ admin: admin.publicKey, operator: operator.publicKey, asset: XLM_CONTRACT }),
+    ],
+    { signer: admin, label: 'deploy' }
+  );
+  const vaultId = lastLine(deployed.stdout);
+  console.log(`[deploy] vault ${vaultId} runs ${wasmHash}`);
 
-  const missing = Object.entries(wasmPaths)
-    .filter(([, p]) => !p)
-    .map(([k]) => k);
-  if (missing.length > 0) {
-    deployments.status = 'awaiting_wasm_artifacts';
-    saveDeployments(deployments);
-    console.error(`\n[error] Missing compiled .wasm artifacts for: ${missing.join(', ')}`);
-    console.error(
-      'Build contracts first (`stellar contract build`), then re-run `node scripts/deploy-testnet.mjs`.'
-    );
-    process.exit(1);
-  }
-
+  // 3. The recorded flow
   const transactions = [];
-  if (deployerFund.txHash) {
-    recordTx(transactions, {
-      step: 'friendbot_deployer',
-      label: 'Friendbot fund deployer account',
-      contract: 'horizon',
-      fn: 'friendbot',
-      txHash: deployerFund.txHash,
+  const record = (name, label, { txHash, ledger }, amountXlm) => {
+    if (!txHash || !ledger) throw new Error(`No transaction hash for ${name}`);
+    transactions.push({
+      name,
+      label,
+      hash: txHash,
+      ledger,
+      timestamp: new Date().toISOString(),
+      ...(amountXlm === undefined ? {} : { amountXlm }),
     });
-  }
-
-  // 5. Upload & Deploy all 3 contracts first so all Contract IDs exist before cross-linking init
-  const oracleDeploy = await uploadAndDeploy(cli.bin, 'oracle_guard', wasmPaths.oracleGuard, deployer);
-  const yieldDeploy = await uploadAndDeploy(cli.bin, 'yield_adapter', wasmPaths.yieldAdapter, deployer);
-  const vaultDeploy = await uploadAndDeploy(cli.bin, 'omnibus_vault', wasmPaths.omnibusVault, deployer);
-
-  for (const [key, info] of [
-    ['oracleGuard', oracleDeploy],
-    ['yieldAdapter', yieldDeploy],
-    ['omnibusVault', vaultDeploy],
-  ]) {
-    if (info.deployTxHash) {
-      recordTx(transactions, {
-        step: `deploy_${key}`,
-        label: `Deploy ${key} contract to Stellar Testnet`,
-        contract: key,
-        fn: 'deploy',
-        txHash: info.deployTxHash,
-        ledger: info.deployLedger,
-        result: info.contractId,
-      });
-    }
-  }
-
-  // Generate real CAP-0084 W... MuxedAddress for omnibus_vault + subAccountId
-  const muxedAddress = encodeMuxedContractAddress(vaultDeploy.contractId, opts.subAccountId);
-  console.log(`\n[cap-0084] Generated real W... MuxedAddress for OmnibusVault:`);
-  console.log(`  baseContract : ${vaultDeploy.contractId}`);
-  console.log(`  subAccountId : ${opts.subAccountId}`);
-  console.log(`  muxedAddress : ${muxedAddress} (${muxedAddress.length} chars)`);
-
-  // 6. Initialize all 3 contracts on Stellar Testnet
-  // 6a. oracle_guard.initialize(admin, primary_oracle, secondary_oracle, max_depeg_bps, max_divergence_bps, max_staleness_secs)
-  const initOracle = await invokeContract(cli.bin, {
-    contractId: oracleDeploy.contractId,
-    fn: 'initialize',
-    fnArgs: [
-      '--admin',
-      guardian.publicKey,
-      '--primary_oracle',
-      REFLECTOR_EXTERNAL_ORACLE,
-      '--secondary_oracle',
-      REFLECTOR_STELLAR_DEX_ORACLE,
-      '--max_depeg_bps',
-      '50',
-      '--max_divergence_bps',
-      '25',
-      '--max_staleness_secs',
-      '3600',
-    ],
-    signer: guardian,
-    label: 'Initialize OracleGuard (live Reflector External + Stellar DEX SEP-40 oracles)',
-  });
-  recordTx(transactions, {
-    step: 'init_oracle_guard',
-    label: 'Initialize SEP-40 OracleGuard circuit breaker',
-    contract: 'oracleGuard',
-    fn: 'initialize',
-    txHash: initOracle.txHash,
-    ledger: initOracle.ledger,
-    result: initOracle.stdout,
-  });
-
-  // 6b. Set healthy demo feeds on oracle_guard so sweeps succeed initially ($1.00 = 10_000_000)
-  const nowSec = Math.floor(Date.now() / 1000);
-  const seedFeeds = await invokeContract(cli.bin, {
-    contractId: oracleDeploy.contractId,
-    fn: 'set_demo_feeds',
-    fnArgs: [
-      '--primary_price',
-      '10000000',
-      '--primary_ts',
-      String(nowSec),
-      '--secondary_price',
-      '10000000',
-      '--secondary_ts',
-      String(nowSec),
-    ],
-    signer: guardian,
-    label: 'Seed healthy SEP-40 dual oracle feeds ($1.00 / $1.00)',
-  });
-  recordTx(transactions, {
-    step: 'oracle_seed_healthy',
-    label: 'Seed healthy dual-oracle feeds ($1.0000 / $1.0000)',
-    contract: 'oracleGuard',
-    fn: 'set_demo_feeds',
-    txHash: seedFeeds.txHash,
-    ledger: seedFeeds.ledger,
-    result: seedFeeds.stdout,
-  });
-
-  // 6c. yield_adapter.initialize(admin, vault, asset, target_pool, apy_bps)
-  const initYield = await invokeContract(cli.bin, {
-    contractId: yieldDeploy.contractId,
-    fn: 'initialize',
-    fnArgs: [
-      '--admin',
-      deployer.publicKey,
-      '--vault',
-      vaultDeploy.contractId,
-      '--asset',
-      opts.asset,
-      '--target_pool',
-      BLEND_TESTNET_V2_POOL,
-      '--apy_bps',
-      '0',
-    ],
-    signer: deployer,
-    label: 'Initialize YieldAdapter (Blend TestnetV2 pool)',
-  });
-  recordTx(transactions, {
-    step: 'init_yield_adapter',
-    label: 'Initialize YieldAdapter linked to OmnibusVault',
-    contract: 'yieldAdapter',
-    fn: 'initialize',
-    txHash: initYield.txHash,
-    ledger: initYield.ledger,
-    result: initYield.stdout,
-  });
-
-  // 6d. Supply deposits to the Blend pool. Plain supply (not collateral), because the adapter never borrows.
-  const blendMode = await invokeContract(cli.bin, {
-    contractId: yieldDeploy.contractId,
-    fn: 'set_blend_mode',
-    fnArgs: ['--enabled', 'true', '--use_supply_collateral', 'false'],
-    signer: deployer,
-    label: 'Connect YieldAdapter to the Blend TestnetV2 pool',
-  });
-  recordTx(transactions, {
-    step: 'enable_blend',
-    label: 'Connect YieldAdapter to the Blend TestnetV2 pool',
-    contract: 'yieldAdapter',
-    fn: 'set_blend_mode',
-    txHash: blendMode.txHash,
-    ledger: blendMode.ledger,
-    result: blendMode.stdout,
-  });
-
-  // 6e. omnibus_vault.initialize(admin, operator, asset, yield_adapter, oracle_guard, sweep_threshold_bps)
-  const initVault = await invokeContract(cli.bin, {
-    contractId: vaultDeploy.contractId,
-    fn: 'initialize',
-    fnArgs: [
-      '--admin',
-      deployer.publicKey,
-      '--operator',
-      guardian.publicKey,
-      '--asset',
-      opts.asset,
-      '--yield_adapter',
-      yieldDeploy.contractId,
-      '--oracle_guard',
-      oracleDeploy.contractId,
-      '--sweep_threshold_bps',
-      '1000',
-    ],
-    signer: deployer,
-    label: 'Initialize OmnibusVault (CAP-0084 institutional vault)',
-  });
-  recordTx(transactions, {
-    step: 'init_omnibus_vault',
-    label: 'Initialize OmnibusVault linked to OracleGuard & YieldAdapter',
-    contract: 'omnibusVault',
-    fn: 'initialize',
-    txHash: initVault.txHash,
-    ledger: initVault.ledger,
-    result: initVault.stdout,
-  });
-
-  // 7. Execute real live Testnet verification transactions
-  if (!opts.skipDemoTxs) {
-    // 7a. Blend rounds in its own favour by a few units, so a small reserve covers that
-    const fundRes = await invokeContract(cli.bin, {
-      contractId: yieldDeploy.contractId,
-      fn: 'fund_yield_reserve',
-      fnArgs: ['--from', deployer.publicKey, '--amount', '10000000'],
-      signer: deployer,
-      label: 'Fund the 1 XLM rounding reserve',
-    });
-    recordTx(transactions, {
-      step: 'fund_yield_reserve',
-      label: 'Fund the reserve that covers Blend rounding',
-      contract: 'yieldAdapter',
-      fn: 'fund_yield_reserve',
-      txHash: fundRes.txHash,
-      ledger: fundRes.ledger,
-      amountXlm: 1,
-      result: fundRes.stdout,
-    });
-
-    // 7b. Deposit 100 tokens (1_000_000_000 stroops = 100 XLM) via real CAP-0084 W... MuxedAddress
-    // The depositor becomes the owner of the sub-account; no admin call is involved.
-    // Falls back to deposit_for_id only if Testnet RPC/protocol rejects W... XDR encoding
-    const depositAmount = '1000000000';
-    try {
-      const depMuxed = await invokeContract(cli.bin, {
-        contractId: vaultDeploy.contractId,
-        fn: 'deposit_muxed',
-        fnArgs: [
-          '--from',
-          depositor.publicKey,
-          '--to',
-          muxedAddress,
-          '--amount',
-          depositAmount,
-        ],
-        signer: depositor,
-        label: `Deposit 100 XLM via CAP-0084 W... MuxedAddress (#${opts.subAccountId})`,
-      });
-      recordTx(transactions, {
-        step: 'deposit_muxed',
-        label: `Deposit via real CAP-0084 W... MuxedAddress (sub-account #${opts.subAccountId})`,
-        contract: 'omnibusVault',
-        fn: 'deposit_muxed',
-        txHash: depMuxed.txHash,
-        ledger: depMuxed.ledger,
-        amountXlm: 100,
-        result: depMuxed.stdout,
-      });
-    } catch (err) {
-      console.warn(
-        `  [warn] deposit_muxed via W... failed (${err.message.split('\n')[0]}). Falling back to deposit_for_id...`
-      );
-      const depById = await invokeContract(cli.bin, {
-        contractId: vaultDeploy.contractId,
-        fn: 'deposit_for_id',
-        fnArgs: [
-          '--from',
-          depositor.publicKey,
-          '--muxed_id',
-          opts.subAccountId,
-          '--amount',
-          depositAmount,
-        ],
-        signer: depositor,
-        label: `Deposit 100 XLM via deposit_for_id (#${opts.subAccountId})`,
-      });
-      recordTx(transactions, {
-        step: 'deposit_for_id',
-        label: `Deposit for virtual sub-account #${opts.subAccountId}`,
-        contract: 'omnibusVault',
-        fn: 'deposit_for_id',
-        txHash: depById.txHash,
-        ledger: depById.ledger,
-        amountXlm: 100,
-        result: depById.stdout,
-      });
-    }
-
-    // 7c. Ownership flow: the owner claims an account, then someone else pays it with a plain
-    //     token transfer to the W... address, which the operator credits.
-    const claimedAddress = encodeMuxedContractAddress(vaultDeploy.contractId, CLAIMED_ACCOUNT_ID);
-    const claimRes = await invokeContract(cli.bin, {
-      contractId: vaultDeploy.contractId,
-      fn: 'register_sub_account',
-      fnArgs: ['--owner', depositor.publicKey, '--muxed_id', CLAIMED_ACCOUNT_ID],
-      signer: depositor,
-      label: `Owner claims account #${CLAIMED_ACCOUNT_ID}`,
-    });
-    recordTx(transactions, {
-      step: 'claim_account',
-      label: `Owner claims account #${CLAIMED_ACCOUNT_ID} before anyone pays`,
-      contract: 'omnibusVault',
-      fn: 'register_sub_account',
-      txHash: claimRes.txHash,
-      ledger: claimRes.ledger,
-      result: claimRes.stdout,
-    });
-
-    const payRes = await invokeContract(cli.bin, {
-      contractId: opts.asset,
-      fn: 'transfer',
-      fnArgs: ['--from', deployer.publicKey, '--to', claimedAddress, '--amount', '200000000'],
-      signer: deployer,
-      label: 'Another wallet sends 20 XLM to the W... address with a plain transfer',
-    });
-    recordTx(transactions, {
-      step: 'plain_transfer',
-      label: `Another wallet sends 20 XLM to the W... address of #${CLAIMED_ACCOUNT_ID} with a plain transfer`,
-      contract: 'xlmSac',
-      fn: 'transfer',
-      txHash: payRes.txHash,
-      ledger: payRes.ledger,
-      amountXlm: 20,
-      result: payRes.stdout,
-    });
-
-    const creditRes = await invokeContract(cli.bin, {
-      contractId: vaultDeploy.contractId,
-      fn: 'credit_transfer',
-      fnArgs: [
-        '--muxed_id', CLAIMED_ACCOUNT_ID,
-        '--sender', deployer.publicKey,
-        '--amount', '200000000',
-        '--tx_hash', payRes.txHash,
-        '--event_index', String(await findTransferEventIndex(payRes, opts.asset)),
-      ],
-      signer: guardian,
-      label: 'Operator credits the plain transfer',
-    });
-    recordTx(transactions, {
-      step: 'credit_transfer',
-      label: `Operator credits the plain transfer to #${CLAIMED_ACCOUNT_ID}`,
-      contract: 'omnibusVault',
-      fn: 'credit_transfer',
-      txHash: creditRes.txHash,
-      ledger: creditRes.ledger,
-      amountXlm: 20,
-      result: creditRes.stdout,
-    });
-
-    // 7d. Harvest what the Blend position really earned
-    const harvestRes = await invokeContract(cli.bin, {
-      contractId: vaultDeploy.contractId,
-      fn: 'harvest_yield',
-      signer: deployer,
-      label: 'Harvest the interest earned in Blend into the share price',
-    });
-    recordTx(transactions, {
-      step: 'harvest_yield',
-      label: 'Harvest the interest earned in Blend into the share price',
-      contract: 'omnibusVault',
-      fn: 'harvest_yield',
-      txHash: harvestRes.txHash,
-      ledger: harvestRes.ledger,
-      amountXlm: Number(harvestRes.stdout.replace(/\D/g, '') || 0) / 1e7,
-      result: harvestRes.stdout,
-    });
-
-    // 7d2. The owner of the first account approves a hold for a platform. The platform collects
-    //      less than was approved, which frees the rest.
-    const holdRes = await invokeContract(cli.bin, {
-      contractId: vaultDeploy.contractId,
-      fn: 'place_hold',
-      fnArgs: [
-        '--muxed_id', opts.subAccountId,
-        '--owner', depositor.publicKey,
-        '--platform', deployer.publicKey,
-        '--order_id', DEMO_ORDER_ID,
-        '--amount', '300000000',
-        '--expires_at', String(Math.floor(Date.now() / 1000) + 86_400),
-      ],
-      signer: depositor,
-      label: 'Owner approves a hold of 30 XLM for one order',
-    });
-    recordTx(transactions, {
-      step: 'place_hold',
-      label: `Owner approves a hold of 30 XLM for order ${DEMO_ORDER_ID}`,
-      contract: 'omnibusVault',
-      fn: 'place_hold',
-      txHash: holdRes.txHash,
-      ledger: holdRes.ledger,
-      amountXlm: 30,
-      result: holdRes.stdout,
-    });
-
-    const collectRes = await invokeContract(cli.bin, {
-      contractId: vaultDeploy.contractId,
-      fn: 'collect_hold',
-      fnArgs: [
-        '--platform', deployer.publicKey,
-        '--muxed_id', opts.subAccountId,
-        '--order_id', DEMO_ORDER_ID,
-        '--amount', '200000000',
-        '--recipient', deployer.publicKey,
-      ],
-      signer: deployer,
-      label: 'Platform collects 20 XLM of the hold',
-    });
-    recordTx(transactions, {
-      step: 'collect_hold',
-      label: 'Platform collects 20 XLM of the 30 XLM hold; 10 XLM is free again',
-      contract: 'omnibusVault',
-      fn: 'collect_hold',
-      txHash: collectRes.txHash,
-      ledger: collectRes.ledger,
-      amountXlm: 20,
-      result: collectRes.stdout,
-    });
-
-    // 7e. Feed diverging prices and let check_safety() trip the breaker by itself
-    const attackSec = String(Math.floor(Date.now() / 1000));
-    const attackFeeds = await invokeContract(cli.bin, {
-      contractId: oracleDeploy.contractId,
-      fn: 'set_demo_feeds',
-      fnArgs: [
-        '--primary_price', '11840000', '--primary_ts', attackSec,
-        '--secondary_price', '10000000', '--secondary_ts', attackSec,
-      ],
-      signer: guardian,
-      label: 'Inject a simulated single-venue price spike ($1.184 vs $1.000)',
-    });
-    recordTx(transactions, {
-      step: 'oracle_inject_divergence',
-      label: 'Inject a simulated price spike into one feed ($1.184 vs $1.000)',
-      contract: 'oracleGuard',
-      fn: 'set_demo_feeds',
-      txHash: attackFeeds.txHash,
-      ledger: attackFeeds.ledger,
-      result: attackFeeds.stdout,
-    });
-
-    const tripRes = await invokeContract(cli.bin, {
-      contractId: oracleDeploy.contractId,
-      fn: 'check_safety',
-      signer: deployer,
-      label: 'check_safety() detects the divergence and trips the breaker',
-    });
-    const tripReport = JSON.parse(tripRes.stdout);
-    if (tripReport.is_safe !== false || tripReport.reason_code !== 'DIVERGE') {
-      throw new Error(`Expected check_safety to trip with DIVERGE, got: ${tripRes.stdout}`);
-    }
-    recordTx(transactions, {
-      step: 'oracle_trip',
-      label: 'check_safety() detects the divergence and trips the breaker (DIVERGE)',
-      contract: 'oracleGuard',
-      fn: 'check_safety',
-      txHash: tripRes.txHash,
-      ledger: tripRes.ledger,
-      result: tripRes.stdout,
-    });
-
-    // 7f. The owner withdraws 25 XLM while the breaker is tripped
-    const withdrawRes = await invokeContract(cli.bin, {
-      contractId: vaultDeploy.contractId,
-      fn: 'withdraw',
-      fnArgs: [
-        '--muxed_id',
-        opts.subAccountId,
-        '--recipient',
-        depositor.publicKey,
-        '--amount',
-        '250000000',
-        '--owner_auth',
-        depositor.publicKey,
-      ],
-      signer: depositor,
-      label: 'Withdraw 25 XLM while circuit breaker is TRIPPED (unconditional exit hatch)',
-    });
-    recordTx(transactions, {
-      step: 'withdraw_under_breaker',
-      label: 'Owner withdraws 25 XLM while the breaker is tripped',
-      contract: 'omnibusVault',
-      fn: 'withdraw',
-      txHash: withdrawRes.txHash,
-      ledger: withdrawRes.ledger,
-      amountXlm: 25,
-      result: withdrawRes.stdout,
-    });
-
-    // 7g. Restore healthy feeds, then reset the breaker
-    const healthySec = String(Math.floor(Date.now() / 1000));
-    await invokeContract(cli.bin, {
-      contractId: oracleDeploy.contractId,
-      fn: 'set_demo_feeds',
-      fnArgs: [
-        '--primary_price', '10000000', '--primary_ts', healthySec,
-        '--secondary_price', '10000000', '--secondary_ts', healthySec,
-      ],
-      signer: guardian,
-      label: 'Restore healthy feeds',
-    });
-    const resetRes = await invokeContract(cli.bin, {
-      contractId: oracleDeploy.contractId,
-      fn: 'reset_circuit_breaker',
-      fnArgs: [],
-      signer: guardian,
-      label: 'Reset SEP-40 OracleGuard circuit breaker to HEALTHY',
-    });
-    recordTx(transactions, {
-      step: 'oracle_reset',
-      label: 'Reset SEP-40 OracleGuard circuit breaker to healthy',
-      contract: 'oracleGuard',
-      fn: 'reset_circuit_breaker',
-      txHash: resetRes.txHash,
-      ledger: resetRes.ledger,
-      result: resetRes.stdout,
-    });
-  }
-
-  // 8. Persist complete deployments.json & update .env.testnet with deployed IDs
-  const deployedAt = new Date().toISOString();
-  deployments.deployedAt = deployedAt;
-  deployments.status = 'deployed_and_verified';
-  deployments.vaultContractId = vaultDeploy.contractId;
-  deployments.oracleGuardContractId = oracleDeploy.contractId;
-  deployments.yieldAdapterContractId = yieldDeploy.contractId;
-  deployments.contracts = {
-    oracleGuard: {
-      contractId: oracleDeploy.contractId,
-      wasmHash: oracleDeploy.wasmHash,
-      wasmPath: oracleDeploy.wasmPath,
-      uploadTx: oracleDeploy.uploadTxHash,
-      deployTxHash: oracleDeploy.deployTxHash,
-      initTx: initOracle.txHash,
-      explorerUrl: oracleDeploy.explorerUrl,
-    },
-    yieldAdapter: {
-      contractId: yieldDeploy.contractId,
-      wasmHash: yieldDeploy.wasmHash,
-      wasmPath: yieldDeploy.wasmPath,
-      uploadTx: yieldDeploy.uploadTxHash,
-      deployTxHash: yieldDeploy.deployTxHash,
-      initTx: initYield.txHash,
-      explorerUrl: yieldDeploy.explorerUrl,
-    },
-    omnibusVault: {
-      contractId: vaultDeploy.contractId,
-      wasmHash: vaultDeploy.wasmHash,
-      wasmPath: vaultDeploy.wasmPath,
-      uploadTx: vaultDeploy.uploadTxHash,
-      deployTxHash: vaultDeploy.deployTxHash,
-      initTx: initVault.txHash,
-      explorerUrl: vaultDeploy.explorerUrl,
-    },
   };
-  deployments.muxedDemo = {
-    subAccountId: Number(opts.subAccountId),
-    baseContractId: vaultDeploy.contractId,
-    muxedAddress,
+  record('deploy', 'Deploy and set up the vault', deployed);
+
+  const invokeArgs = (contract, fn, args) => ['--id', contract, '--', fn, ...flags(args)];
+  const send = async (name, label, signer, fn, args, amountXlm, contract = vaultId) => {
+    console.log(`[tx] ${label}`);
+    const [id, contractId, ...call] = invokeArgs(contract, fn, args);
+    const res = await stellar(
+      cli.bin,
+      // The margin covers a call that costs slightly more when it runs than in its simulation.
+      ['contract', 'invoke', id, contractId, '--send', 'yes', '--instruction-leeway', '2000000', ...call],
+      { signer, label }
+    );
+    console.log(`     ${EXPLORER_BASE}/tx/${res.txHash}`);
+    record(name, label, res, amountXlm);
+    return res;
   };
-  deployments.blendMode = true;
-  deployments.transactions = transactions;
-
-  saveDeployments(deployments);
-
-  writeDotEnv(ENV_TESTNET_PATH, {
-    ...envPayload,
-    ORACLE_GUARD_CONTRACT_ID: oracleDeploy.contractId,
-    YIELD_ADAPTER_CONTRACT_ID: yieldDeploy.contractId,
-    OMNIBUS_VAULT_CONTRACT_ID: vaultDeploy.contractId,
-    DEMO_MUXED_ADDRESS: muxedAddress,
+  const wAddress = (id) => encodeMuxedContractAddress(vaultId, id);
+  const own = { muxed_id: MAIN_ACCOUNT, owner: customer.publicKey };
+  const hold = (order, amount, secs) => ({
+    ...own,
+    platform: shop.publicKey,
+    order_id: order,
+    amount: xlm(amount),
+    expires_at: now() + secs,
   });
 
-  console.log('\n================================================================');
-  console.log('  LIVE STELLAR TESTNET DEPLOYMENT COMPLETE');
-  console.log('================================================================');
-  console.log(`  OracleGuard   : ${oracleDeploy.contractId}`);
-  console.log(`  YieldAdapter  : ${yieldDeploy.contractId}`);
-  console.log(`  OmnibusVault  : ${vaultDeploy.contractId}`);
-  console.log(`  CAP-0084 W... : ${muxedAddress}`);
-  console.log(`  Transactions  : ${transactions.length} recorded in config/deployments.json`);
-  console.log('================================================================\n');
+  await send('claim', `The customer claims account #${MAIN_ACCOUNT}`, customer, 'register_sub_account', {
+    owner: customer.publicKey,
+    muxed_id: MAIN_ACCOUNT,
+  });
+  await send('deposit', `The customer deposits 100 XLM to #${MAIN_ACCOUNT}`, customer, 'deposit_muxed', {
+    from: customer.publicKey,
+    to: wAddress(MAIN_ACCOUNT),
+    amount: xlm(100),
+  }, 100);
+  await send('place_hold', `The customer approves up to 30 XLM for order ${ORDER}`, customer, 'place_hold', hold(ORDER, 30, 86_400), 30);
+  await send('collect_hold', `The shop collects 20 XLM for order ${ORDER}`, shop, 'collect_hold', {
+    platform: shop.publicKey,
+    muxed_id: MAIN_ACCOUNT,
+    order_id: ORDER,
+    amount: xlm(20),
+    recipient: shop.publicKey,
+  }, 20);
+
+  const expiring = hold(EXPIRING_ORDER, 10, EXPIRING_HOLD_SECS);
+  await send('place_expiring_hold', `The customer approves 10 XLM for order ${EXPIRING_ORDER}, for ${EXPIRING_HOLD_SECS} seconds`, customer, 'place_hold', expiring, 10);
+  await send('pause', 'The admin pauses new deposits', admin, 'set_paused', { paused: true });
+  const withdraw = (amount) => ({ ...own, amount: xlm(amount), recipient: customer.publicKey });
+  await send('withdraw_while_paused', 'The customer withdraws 25 XLM during the pause', customer, 'withdraw', withdraw(25), 25);
+  await send('resume', 'The admin allows new deposits again', admin, 'set_paused', { paused: false });
+
+  // 55 XLM is left. While order 5002 is open only 45 is free, so this needs the hold to be over.
+  const wait = expiring.expires_at + 15 - now();
+  if (wait > 0) {
+    console.log(`[wait] ${wait} s for the hold to expire`);
+    await sleep(wait * 1_000);
+  }
+  await send('withdraw_after_expiry', 'The customer withdraws 50 XLM after the hold expired', customer, 'withdraw', withdraw(50), 50);
+
+  await send('claim_second', `The customer claims account #${CLAIMED_ACCOUNT}`, customer, 'register_sub_account', {
+    owner: customer.publicKey,
+    muxed_id: CLAIMED_ACCOUNT,
+  });
+  const payment = await send('plain_transfer', `Another wallet sends 20 XLM to #${CLAIMED_ACCOUNT} with a plain transfer`, admin, 'transfer', {
+    from: admin.publicKey,
+    to: wAddress(CLAIMED_ACCOUNT),
+    amount: xlm(20),
+  }, 20, XLM_CONTRACT);
+  await send('credit_transfer', `The operator credits that transfer to #${CLAIMED_ACCOUNT}`, operator, 'credit_transfer', {
+    muxed_id: CLAIMED_ACCOUNT,
+    sender: admin.publicKey,
+    amount: xlm(20),
+    tx_hash: payment.txHash,
+    event_index: await findTransferEventIndex(payment, XLM_CONTRACT),
+  }, 20);
+
+  // 4. Calls the vault must refuse. They are only built, so that the verifier can try them.
+  const refusals = [];
+  for (const [who, signer] of [['admin', admin], ['operator', operator], ['shop', shop]]) {
+    const built = await stellar(
+      cli.bin,
+      [
+        'contract', 'invoke', '--id', vaultId, '--build-only', '--',
+        'withdraw',
+        ...flags({ muxed_id: MAIN_ACCOUNT, owner: signer.publicKey, amount: 1, recipient: signer.publicKey }),
+      ],
+      { signer: { ...signer, publicKey: null }, label: `build refused withdrawal by the ${who}` }
+    );
+    refusals.push({
+      label: `The ${who} tries to withdraw from #${MAIN_ACCOUNT}`,
+      expectedError: 3,
+      transactionXdr: lastLine(built.stdout),
+    });
+  }
+
+  // 5. The manifest
+  const manifest = {
+    network: 'testnet',
+    protocolVersion,
+    rpcUrl: RPC_URL,
+    horizonUrl: HORIZON_URL,
+    networkPassphrase: NETWORK_PASSPHRASE,
+    explorerBaseUrl: EXPLORER_BASE,
+    deployedAt: transactions[0].timestamp,
+    asset: { name: 'Testnet XLM', contractId: XLM_CONTRACT },
+    vault: {
+      contractId: vaultId,
+      wasmHash,
+      wasmBytes: fs.statSync(wasmFile).size,
+      wasmPath: WASM_PATH,
+    },
+    accounts: {
+      admin: admin.publicKey,
+      operator: operator.publicKey,
+      customer: customer.publicKey,
+      shop: shop.publicKey,
+    },
+    proofAccounts: {
+      main: { id: MAIN_ACCOUNT, address: wAddress(MAIN_ACCOUNT) },
+      claimed: { id: CLAIMED_ACCOUNT, address: wAddress(CLAIMED_ACCOUNT) },
+    },
+    transactions,
+    refusals,
+  };
+  fs.writeFileSync(DEPLOYMENTS_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
+  console.log(`[done] ${transactions.length} transactions recorded in config/deployments.json`);
 }
 
 main().catch((err) => {
-  console.error('\n[FATAL]', err.message || err);
+  console.error('[FATAL]', err.message || err);
   process.exit(1);
 });

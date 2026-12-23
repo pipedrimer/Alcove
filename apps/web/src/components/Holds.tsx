@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { formatAddress, formatXlm } from '../lib/format';
 import { stroopsToDecimal, tryTheft, type LiveHold, type TheftAttempt } from '../lib/sorobanTestnet';
 import { demoShopAddress } from '../lib/wallet';
-import { useTreasury } from '../store/treasuryStore';
-import type { TestnetAccount } from '../types/treasury';
+import { useAlcove } from '../store/alcoveStore';
+import type { Account } from '../types/alcove';
 import { Button } from './ui/Primitives';
 
 const xlm = (stroops: bigint) => formatXlm(Number(stroops) / 1e7);
@@ -16,16 +16,33 @@ export function timeLeft(expiresAt: number): string {
   return hours < 48 ? `${hours} h left` : `${Math.round(hours / 24)} days left`;
 }
 
+export function AttemptList({ attempts }: { attempts: TheftAttempt[] }) {
+  return (
+    <ul className="space-y-1.5">
+      {attempts.map((a) => (
+        <li key={a.what} className="flex justify-between gap-3">
+          <span className="text-[#111111]">{a.what}</span>
+          <span
+            className={`shrink-0 font-semibold ${a.refused ? 'text-[#065F46]' : 'text-[#B91C1C]'}`}
+          >
+            {a.refused ? `Refused (error ${a.code})` : 'Allowed'}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function HoldCard({
   account,
   hold,
-  valueStroops,
+  balanceStroops,
 }: {
-  account: TestnetAccount;
+  account: Account;
   hold: LiveHold;
-  valueStroops: bigint;
+  balanceStroops: bigint;
 }) {
-  const { liveTxPending, liveCollectHold, liveReleaseHold } = useTreasury();
+  const { liveTxPending, liveCollectHold, liveReleaseHold } = useAlcove();
   const [attempts, setAttempts] = useState<TheftAttempt[] | null>(null);
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,7 +54,7 @@ function HoldCard({
     setTesting(true);
     setError(null);
     try {
-      setAttempts(await tryTheft(hold.platform, account.muxId, hold, valueStroops));
+      setAttempts(await tryTheft(hold.platform, account.muxId, hold, balanceStroops));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The test did not finish. Try again.');
     } finally {
@@ -93,18 +110,7 @@ function HoldCard({
             {attempts && (
               <div className="mt-3 space-y-1.5 text-xs leading-relaxed text-[#5C5C58]">
                 <p>A thief with the shop&apos;s key asked the live contract to:</p>
-                <ul className="space-y-1.5">
-                  {attempts.map((a) => (
-                    <li key={a.what} className="flex justify-between gap-3">
-                      <span className="text-[#111111]">{a.what}</span>
-                      <span
-                        className={`shrink-0 font-semibold ${a.refused ? 'text-[#065F46]' : 'text-[#B91C1C]'}`}
-                      >
-                        {a.refused ? `Refused (error ${a.code})` : 'Allowed'}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                <AttemptList attempts={attempts} />
                 <p>
                   The most a thief could take is the {xlm(hold.stroops)} you approved for this order.
                   This was a test call, so nothing was sent.
@@ -121,11 +127,11 @@ function HoldCard({
 export function HoldList({
   account,
   holds,
-  valueStroops,
+  balanceStroops,
 }: {
-  account: TestnetAccount;
+  account: Account;
   holds: LiveHold[];
-  valueStroops: bigint;
+  balanceStroops: bigint;
 }) {
   if (holds.length === 0) return null;
   return (
@@ -137,7 +143,7 @@ export function HoldList({
             key={`${hold.platform}-${hold.orderId}`}
             account={account}
             hold={hold}
-            valueStroops={valueStroops}
+            balanceStroops={balanceStroops}
           />
         ))}
       </ul>

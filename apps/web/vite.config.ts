@@ -21,7 +21,6 @@ export default defineConfig({
       output: {
         manualChunks: {
           stellar: ['@stellar/stellar-sdk'],
-          charts: ['recharts'],
         },
       },
     },

@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import qrcode from 'qrcode-generator';
-import type { NetworkMode, ToastItem } from '../../types/treasury';
-import { DEMO_W_ADDRESS, explorerTxUrl } from '../../lib/deployment';
+import type { ToastItem } from '../../types/alcove';
+import { PROOF_ADDRESS, explorerTxUrl } from '../../lib/deployment';
 
 /* ── Dialog behaviour shared by Modal and Drawer ──────────────────────────── */
 
@@ -351,7 +351,7 @@ export function CopyChip({
 /* ── WAddressTerm (Inline W... badge with full live 69-char example on hover) */
 
 export function WAddressTerm({
-  example = DEMO_W_ADDRESS,
+  example = PROOF_ADDRESS,
   className = '',
 }: {
   example?: string;
@@ -577,16 +577,12 @@ export function QrCode({ value, size = 188 }: { value: string; size?: number }) 
   );
 }
 
-/* ── Live / Simulated label and explorer link ─────────────────────────────── */
+/* ── Network label and explorer link ──────────────────────────────────────── */
 
-export function SourceTag({ mode, className }: { mode: NetworkMode; className?: string }) {
-  return mode === 'testnet' ? (
+export function TestnetTag({ className }: { className?: string }) {
+  return (
     <Badge tone="emerald" dot className={className}>
-      Live Testnet
-    </Badge>
-  ) : (
-    <Badge tone="gold" dot className={className}>
-      Simulated
+      Live on Stellar Testnet
     </Badge>
   );
 }
@@ -610,19 +606,17 @@ export function TxLink({ hash, className = '' }: { hash: string; className?: str
 
 export function PageHeader({
   title,
-  mode,
   children,
   actions,
 }: {
   title: string;
-  mode: NetworkMode;
   children: React.ReactNode;
   actions?: React.ReactNode;
 }) {
   return (
     <header className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
       <div className="min-w-0">
-        <SourceTag mode={mode} />
+        <TestnetTag />
         <h1 className="font-editorial mt-3 text-4xl text-[#111111] sm:text-5xl">{title}</h1>
         <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-[#5C5C58]">{children}</p>
       </div>
