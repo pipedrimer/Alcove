@@ -7,20 +7,26 @@
 
 **Use a platform without handing it your money.**
 
-**The problem.** When you add money to a platform, it often goes into the platform's own wallets. The balance you see is just a number on a screen. If the platform is hacked, misuses the money or shuts down, your balance can go with it.
+**The problem.** Your balance on a platform is often just a promise. The funds sit in the platform's own wallets, and if those are drained, the number on your screen won't bring them back.
 
-2026 is the worst year on record for crypto hacks. [Almost $9 billion was stolen, in nearly three times as many hacks as in 2025](https://www.trmlabs.com/resources/blog/a-record-year-for-crypto-hacks-with-nearly-usd-9-billion-stolen). Attackers who got hold of keys and internal systems took the most, including from the DeFi projects KelpDAO and Drift. A platform can also just fail. In 2024 the fintech company Synapse went bankrupt, and [more than 100,000 people were locked out of their money](https://www.nbcnews.com/business/consumer/-no-money-thousands-americans-see-savings-vanish-synapse-fintech-crisi-rcna181419).
+[Almost $9 billion in crypto was stolen in 2026](https://www.trmlabs.com/resources/blog/a-record-year-for-crypto-hacks-with-nearly-usd-9-billion-stolen), the worst year on record, in nearly three times as many hacks as in 2025. Attackers who got hold of keys and internal systems took the most, including from the DeFi projects KelpDAO and Drift. A platform can also simply fail. In 2024 the fintech company Synapse went bankrupt, and [more than 100,000 people were locked out of their money](https://www.nbcnews.com/business/consumer/-no-money-thousands-americans-see-savings-vanish-synapse-fintech-crisi-rcna181419).
 
-**The answer.** With Alcove, your balance on the platform stays yours. Only you can withdraw it. When you buy something, you approve that amount, and it is all the platform can collect. The platform knows the order is covered before it delivers.
+Protecting customer funds shouldn't rest on a platform's security alone, least of all at an early-stage startup, where a single hack can end the company.
 
-You add 100 and place an order for 30:
+**The answer.** Alcove is a vault that lets customers fund a platform account without giving up custody.
+
+Deposits are held in a Soroban contract, and only the customer's wallet can withdraw them. To pay for an order, the customer signs a hold with a maximum amount and an expiry date. The platform can verify the funds before it delivers, then collect once, up to that limit. Anything it doesn't collect returns to the customer's available balance.
+
+This also limits what a platform breach can cost. An attacker with the platform's keys could collect only from holds customers have already approved. The rest of their balances stay out of reach.
+
+For example, with a deposit of 100 and an order of up to 30:
 
 | | You can withdraw | The platform can collect |
 |---|---|---|
-| You add 100 | 100 | 0 |
+| You deposit 100 | 100 | 0 |
 | You approve 30 for the order | 70 | up to 30, once |
 | It delivers and collects 20 | 80 | 0 |
-| Or it never collects, and the approval ends | 100 | 0 |
+| Or it never collects, and the hold expires | 100 | 0 |
 
 Alcove is a working prototype on **Stellar Testnet**. It uses test money, has not had an outside security audit, and must not be used with real money.
 
@@ -43,14 +49,14 @@ Platforms where customers keep a balance and spend from it:
 
 ## For platforms
 
-**Let customers add money without having to trust you with it.** The platform is the one that integrates Alcove. The customer only needs a Stellar wallet.
+**Let customers fund an account without giving up custody.** The platform is the one that integrates Alcove. The customer only needs a Stellar wallet.
 
 Why you would want it:
 
-- **Easier to trust.** Customers can check for themselves that you cannot touch their balance. This helps most if you are new and still have to earn trust.
-- **Covered before you deliver.** The order amount is set aside, and the customer cannot withdraw it until the approval ends.
-- **Less for a hacker to take.** You never hold a pot of customer money behind your own keys.
-- **Charge the real cost.** You can collect less than the approved amount. The rest goes back by itself.
+- **Easier to trust.** Customers can check for themselves that you cannot touch their balance. This matters most for early-stage teams that still have to earn trust.
+- **Covered before you deliver.** You can verify the funds first. The customer cannot withdraw the approved amount until the hold ends.
+- **A breach costs less.** Customer balances never sit behind your own keys. Stolen keys could collect only from holds customers have already approved.
+- **Charge the real cost.** Collect up to the approved limit. Anything you don't collect returns to the customer.
 - **Simple deposits.** Each customer has their own address, with no memo and no contract to deploy for each one.
 
 Why you might not: you cannot lend out or earn on customers' balances, and customers need a wallet and must approve each order.
@@ -105,7 +111,7 @@ The money stays in the vault the whole time. It is not lent or invested, and bal
 
 | Stellar technology | What Alcove does with it |
 |---|---|
-| **`W...` addresses** ([CAP-0084](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0084.md), new in Protocol 30) | Give every customer their own deposit address inside one contract. No memo, and no contract per customer. |
+| **`W...` addresses** ([CAP-0084](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0084.md), new in Protocol 30) | Give every customer their own deposit address within a single contract. No memo, and no contract per customer. |
 | **Smart contracts** (Soroban, written in Rust) | Hold the balances and enforce the rules: only the owner withdraws, and a platform collects only what was approved. |
 | **Contract authorization** (`require_auth`) | The customer's own Stellar wallet signs each withdrawal and each approval. |
 | **Stellar Asset Contract** | Lets the vault hold XLM through Stellar's standard token interface. The token is chosen at deployment. Only XLM has been tested. |

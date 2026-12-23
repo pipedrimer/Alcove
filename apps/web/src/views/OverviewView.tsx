@@ -14,22 +14,22 @@ const TEXT_LINK = 'font-medium text-[#1D4ED8] hover:underline';
 /** One order, step by step. Each bar shows where the 100 is. */
 const STEPS = [
   {
-    title: 'Add money',
-    text: 'It goes into an account that your own wallet owns.',
+    title: 'Fund your account',
+    text: 'Your deposit is held in a Soroban contract, and only your wallet can withdraw it.',
     free: 100,
     approved: 0,
     collected: 0,
   },
   {
     title: 'Approve an order',
-    text: 'The platform sees that 30 is set aside. The rest stays free to withdraw.',
+    text: 'You sign a hold with a maximum amount and an expiry date. The platform can verify the funds before it delivers.',
     free: 70,
     approved: 30,
     collected: 0,
   },
   {
     title: 'The platform collects',
-    text: 'Once, and never more than you approved. What it leaves is yours again.',
+    text: 'Once, up to the limit you approved. Anything it does not collect returns to your available balance.',
     free: 80,
     approved: 0,
     collected: 20,
@@ -39,18 +39,18 @@ const STEPS = [
 const COMPARISON = [
   {
     question: 'Where is your money?',
-    usual: 'In their wallets. You see a number on a screen',
-    alcove: 'In an account your wallet owns',
+    usual: "In the platform's own wallets",
+    alcove: 'In a contract, under your control',
   },
   {
     question: 'Who can move it?',
     usual: 'The platform, without asking',
-    alcove: 'Only you, plus what you approved',
+    alcove: 'Only you, except what you approve for an order',
   },
   {
     question: 'If they are hacked',
     usual: 'Your whole balance is at risk',
-    alcove: 'Only your open orders are',
+    alcove: 'Only approved orders are at risk',
   },
   {
     question: 'If they shut down',
@@ -66,15 +66,15 @@ const PLATFORM_REASONS = [
   },
   {
     title: 'Covered before you deliver',
-    text: 'The amount is set aside. The customer cannot withdraw it until the approval ends.',
+    text: 'Verify the funds first. The customer cannot withdraw the approved amount until the hold ends.',
   },
   {
-    title: 'Less for a hacker to take',
-    text: 'You never hold a pot of customer money behind your own keys.',
+    title: 'A breach costs less',
+    text: 'Stolen platform keys could collect only from holds customers have already approved.',
   },
   {
     title: 'Charge the real cost',
-    text: 'Collect less than the approved amount. The rest goes back by itself.',
+    text: 'Collect up to the approved limit. Anything you do not collect returns to the customer.',
   },
 ];
 
@@ -180,9 +180,9 @@ export function OverviewView() {
           Use a platform without handing it your money.
         </h1>
         <p className="mt-6 max-w-2xl text-lg leading-relaxed text-[#5C5C58] sm:text-xl">
-          Often, the balance you see on a platform is just a number on a screen. With Alcove, the
-          money stays in an account only you can withdraw from, and the platform can collect only
-          what you approve.
+          Your balance on a platform is often just a promise. Alcove lets you fund a platform
+          account without giving up custody: only your wallet can withdraw, and the platform can
+          collect only what you approve.
         </p>
         <div className="mt-9 flex flex-wrap gap-3">
           <ViewLink
@@ -214,11 +214,12 @@ export function OverviewView() {
         title="A balance on a screen can disappear"
         lead={
           <>
-            2026 is the worst year on record for crypto hacks. Almost $9 billion was stolen, including
-            from DeFi projects such as KelpDAO and Drift.{' '}
+            Almost $9 billion in crypto was stolen in 2026, the worst year on record (
             <a href={HACKS_URL} target="_blank" rel="noopener noreferrer" className={TEXT_LINK}>
               TRM Labs ↗
             </a>
+            ). Protecting customer funds shouldn&apos;t rest on a platform&apos;s security alone,
+            least of all at an early-stage startup, where a single hack can end the company.
           </>
         }
       >
@@ -257,7 +258,7 @@ export function OverviewView() {
       <Section
         id="how-it-works"
         title="How it works"
-        lead="Say you add 100 and order something for up to 30. It works like the hold a hotel puts on your card."
+        lead="Here is a balance of 100 and an order of up to 30. It works like the hold a hotel places on your card."
       >
         <ol className="grid gap-12 md:grid-cols-3 md:gap-10">
           {STEPS.map((step, i) => (
@@ -281,11 +282,11 @@ export function OverviewView() {
           For platforms
         </h2>
         <p className="font-editorial mt-4 max-w-3xl text-4xl sm:text-5xl">
-          Let customers add money without having to trust you with it.
+          Let customers fund an account without giving up custody.
         </p>
         <p className="mt-5 max-w-2xl text-base leading-relaxed text-[#C9C9C3] sm:text-lg">
-          For stores, pay-as-you-go services, bookings and repairs. It helps most if you are new and
-          still have to earn trust.
+          For stores, pay-as-you-go services, bookings and repairs. It matters most
+          for early-stage teams that still have to earn trust.
         </p>
 
         <ul className="mt-14 grid gap-x-14 gap-y-10 sm:grid-cols-2">
@@ -330,8 +331,8 @@ export function OverviewView() {
         title="Built on Stellar"
         lead={
           <>
-            Protocol 30&apos;s new <WAddressTerm /> addresses give every customer their own deposit
-            address inside one smart contract, and that contract lets only the customer&apos;s own
+            Stellar&apos;s new <WAddressTerm /> addresses give every customer their own deposit
+            address within a single contract, and that contract lets only the customer&apos;s own
             wallet withdraw.
           </>
         }
