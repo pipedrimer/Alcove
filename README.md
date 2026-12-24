@@ -28,6 +28,8 @@ For example, with a deposit of 100 and an order of up to 30:
 | It delivers and collects 20 | 80 | 0 |
 | Or it never collects, and the hold expires | 100 | 0 |
 
+**Try it as a customer:** [usealcove.netlify.app/statements](https://usealcove.netlify.app/statements) is a pay-per-use service with its own server and key. Approve up to 30 test XLM, and it collects only what you used.
+
 Alcove is a working prototype on **Stellar Testnet**. It uses test money, has not had an outside security audit, and must not be used with real money.
 
 **[Live demo](https://usealcove.netlify.app)** · **[For platforms](#for-platforms)** · **[Sample platform](#a-platform-that-uses-it)** · **[Check it yourself](#check-it-yourself)** · **[How to run](#how-to-run)** · **[For the judges](#for-the-judges)** · **[Stellar technology](#what-it-uses-from-stellar)** · **[Testnet proofs](#live-on-stellar-testnet)** · **[What is not finished](#what-is-not-finished)** · **[What you have to trust](#what-you-have-to-trust)**
