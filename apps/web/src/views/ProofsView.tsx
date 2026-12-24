@@ -1,14 +1,29 @@
-import { useState } from 'react';
-import { Badge, Button, CopyChip, PageHeader, Panel, TxLink } from '../components/ui/Primitives';
+import { useMemo, useState } from 'react';
+import {
+  Badge,
+  Button,
+  CopyChip,
+  Field,
+  INPUT_CLASS,
+  PageHeader,
+  Panel,
+  TxLink,
+} from '../components/ui/Primitives';
 import { AttemptList } from '../components/Holds';
 import {
   explorerContractUrl,
   PROOF_ACCOUNT_ID,
+  PROOF_ADDRESS,
   PROOF_TRANSACTIONS,
   VAULT_ID,
   VAULT_WASM_HASH,
 } from '../lib/deployment';
 import { formatAddress } from '../lib/format';
+import {
+  decodeMuxedContractAddress,
+  encodeMuxedContractAddress,
+  MAX_U64,
+} from '../lib/muxedAddress';
 import { tryRefusals, type TheftAttempt } from '../lib/sorobanTestnet';
 
 /** Lets the visitor ask the live contract to give a customer's money to someone else. */
@@ -55,6 +70,157 @@ function RefusalTest() {
           </div>
         )}
       </div>
+    </Panel>
+  );
+}
+
+function AddressInspector() {
+  const [address, setAddress] = useState(PROOF_ADDRESS);
+  const [muxId, setMuxId] = useState(PROOF_ACCOUNT_ID);
+  const result = useMemo(() => decodeMuxedContractAddress(address.trim()), [address]);
+
+  const idValid = /^\d{1,20}$/.test(muxId.trim()) && BigInt(muxId.trim()) <= MAX_U64;
+  const handleIdChange = (value: string) => {
+    setMuxId(value);
+    const trimmed = value.trim();
+    if (/^\d{1,20}$/.test(trimmed) && BigInt(trimmed) <= MAX_U64) {
+      setAddress(encodeMuxedContractAddress(VAULT_ID, trimmed));
+    }
+  };
+
+  const parts = result
+    ? [
+        { label: 'Contract', value: formatAddress(result.contractId, 8, 8), note: result.contractId === VAULT_ID ? 'This is the Alcove vault' : 'Not the Alcove vault' },
+        { label: 'Account number', value: result.muxId, note: 'Says whose balance the money is for' },
+        { label: 'Checksum', value: 'Valid', note: 'A mistyped address would fail here' },
+      ]
+    : [];
+
+  return (
+    <Panel className="p-5 sm:p-6">
+      <h3 className="text-base font-semibold">Look inside a W... address</h3>
+      <p className="mt-1 text-sm text-[#5C5C58]">
+        The account number is part of the address (CAP-0084). This is computed in your browser.
+      </p>
+      <div className="mt-4 grid gap-4 md:grid-cols-[12rem_1fr]">
+        <Field
+          label="Account number"
+          error={idValid ? null : 'Enter a whole number up to 18446744073709551615.'}
+        >
+          {(id, describedBy) => (
+            <input
+              id={id}
+              aria-describedby={describedBy}
+              aria-invalid={!idValid}
+              type="text"
+              inputMode="numeric"
+              value={muxId}
+              onChange={(e) => handleIdChange(e.target.value)}
+              className={`${INPUT_CLASS} font-mono`}
+            />
+          )}
+        </Field>
+        <Field
+          label="Address"
+          error={result ? null : 'This is not a valid W... address.'}
+        >
+          {(id, describedBy) => (
+            <input
+              id={id}
+              aria-describedby={describedBy}
+              aria-invalid={!result}
+              type="text"
+              spellCheck={false}
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              className={`${INPUT_CLASS} font-mono !text-xs`}
+            />
+          )}
+        </Field>
+      </div>
+      {parts.length > 0 && (
+        <dl className="mt-5 grid gap-3 sm:grid-cols-3">
+          {parts.map((p) => (
+            <div key={p.label} className="min-w-0 rounded-xl border border-[#E6E5DF] bg-[#F7F6F3] p-4">
+              <dt className="text-xs text-[#5C5C58]">{p.label}</dt>
+              <dd className="mt-1 font-mono text-sm font-semibold break-all">{p.value}</dd>
+              <dd className="mt-1 text-xs break-all text-[#6B6B66]">{p.note}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </Panel>
+  );
+}
+
+const SNIPPETS = {
+  Verify: `# From the repository root. Reads Testnet only, needs no keys.
+node scripts/verify-testnet.mjs`,
+  TypeScript: `import { encodeMuxedContractAddress } from '@stellar/stellar-sdk';
+
+const vault = '${VAULT_ID}';
+const address = encodeMuxedContractAddress(vault, '${PROOF_ACCOUNT_ID}');
+// ${PROOF_ADDRESS}`,
+  'Stellar CLI': `# Deposit 10 XLM (in stroops) to account ${PROOF_ACCOUNT_ID} from your own Testnet key.
+# Use your own account number: ${PROOF_ACCOUNT_ID} belongs to somebody else.
+stellar contract invoke \\
+  --id ${VAULT_ID} \\
+  --source my-testnet-key \\
+  --network testnet \\
+  -- deposit_muxed \\
+  --from my-testnet-key \\
+  --to ${PROOF_ADDRESS} \\
+  --amount 100000000`,
+};
+
+type SnippetName = keyof typeof SNIPPETS;
+
+function Snippets() {
+  const [tab, setTab] = useState<SnippetName>('Verify');
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(SNIPPETS[tab]);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <Panel className="p-5 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="text-base font-semibold">Check it from your computer</h3>
+        <Button size="sm" onClick={() => void handleCopy()}>
+          {copied ? 'Copied' : 'Copy'}
+        </Button>
+      </div>
+      <div role="group" aria-label="Example" className="mt-3 flex flex-wrap gap-1">
+        {(Object.keys(SNIPPETS) as SnippetName[]).map((name) => (
+          <button
+            key={name}
+            type="button"
+            aria-pressed={tab === name}
+            onClick={() => setTab(name)}
+            className={`rounded-md px-2.5 py-1 text-xs cursor-pointer ${
+              tab === name
+                ? 'bg-[#F2F1EC] font-semibold'
+                : 'font-medium text-[#5C5C58] hover:text-[#111111]'
+            }`}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      <pre
+        tabIndex={0}
+        aria-label={`${tab} example`}
+        className="mt-3 overflow-x-auto rounded-lg border border-[#E6E5DF] bg-[#F5F4F0] p-4 font-mono text-xs leading-relaxed"
+      >
+        <code>{SNIPPETS[tab]}</code>
+      </pre>
     </Panel>
   );
 }
@@ -138,6 +304,16 @@ export function ProofsView() {
           </Button>
         )}
       </Panel>
+
+      <section aria-labelledby="developers">
+        <h2 id="developers" className="font-editorial text-3xl sm:text-4xl">
+          For developers
+        </h2>
+        <div className="mt-8 space-y-8">
+          <AddressInspector />
+          <Snippets />
+        </div>
+      </section>
     </div>
   );
 }

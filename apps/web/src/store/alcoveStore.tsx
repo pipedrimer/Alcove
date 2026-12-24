@@ -8,7 +8,6 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { encodeMuxedContractAddress } from '@stellar/stellar-sdk';
 import type {
   Account,
   ActivityEvent,
@@ -19,6 +18,7 @@ import type {
   WalletState,
 } from '../types/alcove';
 import { PROOF_ACCOUNT_ID, PROOF_ADDRESS, VAULT_ID } from '../lib/deployment';
+import { encodeMuxedContractAddress } from '../lib/muxedAddress';
 import {
   connectWalletProvider,
   detectVarialExtension,
