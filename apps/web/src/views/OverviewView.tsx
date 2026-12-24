@@ -341,8 +341,8 @@ export function OverviewView() {
             Every transaction links to a public explorer. You can also{' '}
             <ViewLink view="proofs" className={TEXT_LINK}>
               try to take a customer&apos;s money
-            </ViewLink>{' '}
-            and read what you still have to trust.
+            </ViewLink>
+            , and see the contract refuse.
           </>
         }
       >

@@ -25,7 +25,6 @@ apps/web/                     React 19, Vite, Tailwind 4
     ├── lib/sorobanTestnet.ts Contract reads, signed transactions, test calls
     ├── lib/wallet.ts         Varial wallet, browser wallet, demo shop wallet
     ├── lib/statements.ts     The customer's side of an order at the sample platform
-    ├── lib/muxedAddress.ts   W... addresses, using the Stellar SDK
     ├── store/                alcoveStore.tsx (state and actions), routes.ts (/, /accounts, /statements, /proofs)
     ├── components/           Layout, AccountDrawer, Holds, ActivityList, ui/Primitives
     └── views/                OverviewView, AccountsView ("Try it"), StatementsView, ProofsView
