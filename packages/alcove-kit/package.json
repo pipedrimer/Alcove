@@ -1,0 +1,35 @@
+{
+  "name": "@alcove/kit",
+  "version": "0.1.0",
+  "description": "Accept orders from Alcove balances: customer addresses, approvals, cover checks and collection.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./src/index.js"
+    }
+  },
+  "files": [
+    "src",
+    "types"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "test": "node --test",
+    "types": "tsc -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "@stellar/stellar-sdk": "^17.5.0"
+  },
+  "devDependencies": {
+    "@stellar/stellar-sdk": "^17.5.0",
+    "@types/node": "^22.15.0",
+    "typescript": "~5.8.3"
+  },
+  "overrides": {
+    "axios": "^1.23.0"
+  }
+}

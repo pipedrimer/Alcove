@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { ActivityList } from '../components/ActivityList';
 import { ViewLink } from '../components/Layout';
+import { StepBar } from '../components/StepBar';
 import { WAddressTerm } from '../components/ui/Primitives';
 import { REPO_URL } from '../lib/deployment';
 import { formatXlm } from '../lib/format';
@@ -121,28 +122,6 @@ function Section({
       )}
       <div className="mt-10">{children}</div>
     </section>
-  );
-}
-
-function StepBar({ free, approved, collected }: { free: number; approved: number; collected: number }) {
-  const parts = [
-    { label: 'yours', value: free, className: 'bg-[#065F46] text-white' },
-    { label: 'approved', value: approved, className: 'bg-[#FDE68A] text-[#78350F]' },
-    { label: 'collected', value: collected, className: 'bg-[#DCDCD6] text-[#111111]' },
-  ].filter((part) => part.value > 0);
-  return (
-    <div className="flex h-16 gap-1">
-      {parts.map((part) => (
-        <div
-          key={part.label}
-          style={{ flexGrow: part.value, flexBasis: 0 }}
-          className={`flex min-w-[4.75rem] flex-col justify-center rounded-lg px-3 ${part.className}`}
-        >
-          <span className="text-lg leading-tight font-semibold tabular-nums">{part.value}</span>
-          <span className="text-xs leading-tight">{part.label}</span>
-        </div>
-      ))}
-    </div>
   );
 }
 
@@ -313,7 +292,14 @@ export function OverviewView() {
             ))}
           </ol>
           <p className="mt-10 max-w-2xl text-sm leading-relaxed text-[#C9C9C3]">
-            There is no ready-made kit yet, so your developers call the contract directly.{' '}
+            A small JavaScript kit covers all four steps.{' '}
+            <ViewLink
+              view="statements"
+              className="font-medium text-white underline underline-offset-4"
+            >
+              Order from a platform that uses it
+            </ViewLink>
+            {' · '}
             <a
               href={`${REPO_URL}#for-platforms`}
               target="_blank"

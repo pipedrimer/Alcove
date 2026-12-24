@@ -30,7 +30,7 @@ For example, with a deposit of 100 and an order of up to 30:
 
 Alcove is a working prototype on **Stellar Testnet**. It uses test money, has not had an outside security audit, and must not be used with real money.
 
-**[Live demo](https://usealcove.netlify.app)** · **[For platforms](#for-platforms)** · **[Check it yourself](#check-it-yourself)** · **[How to run](#how-to-run)** · **[For the judges](#for-the-judges)** · **[Stellar technology](#what-it-uses-from-stellar)** · **[Testnet proofs](#live-on-stellar-testnet)** · **[What is not finished](#what-is-not-finished)** · **[What you have to trust](#what-you-have-to-trust)**
+**[Live demo](https://usealcove.netlify.app)** · **[For platforms](#for-platforms)** · **[Sample platform](#a-platform-that-uses-it)** · **[Check it yourself](#check-it-yourself)** · **[How to run](#how-to-run)** · **[For the judges](#for-the-judges)** · **[Stellar technology](#what-it-uses-from-stellar)** · **[Testnet proofs](#live-on-stellar-testnet)** · **[What is not finished](#what-is-not-finished)** · **[What you have to trust](#what-you-have-to-trust)**
 
 ---
 
@@ -71,9 +71,34 @@ Why you might not: you cannot lend out or earn on customers' balances, and custo
 | 4. After you deliver, collect the cost | `collect_hold(platform, muxed_id, order_id, amount, recipient)` | You |
 | Or cancel the order | `release_hold(platform, muxed_id, order_id)` | You |
 
-Any Stellar address can be the platform in a hold, so you can use the shared vault or deploy your own. Even as the admin of your own vault, you could not withdraw a customer's money. There is no ready-made kit yet. The website's own calls are in [`sorobanTestnet.ts`](apps/web/src/lib/sorobanTestnet.ts) and are a working example.
+Any Stellar address can be the platform in a hold, so you can use the shared vault or deploy your own. Even as the admin of your own vault, you could not withdraw a customer's money.
 
-We have not tested these reasons with real platforms yet.
+### The kit
+
+[`packages/alcove-kit`](packages/alcove-kit) is a small JavaScript library that covers every step above, in the customer's browser and on your server. This is the server's part:
+
+```js
+const check = await alcove.checkHold({ account, platform, orderId, amount });
+if (!check.covered) return refuse(check.reason);
+
+const cost = await deliver(order); // never more than check.hold.amount
+await alcove.collect({ signer, account, orderId, amount: cost });
+```
+
+### A platform that uses it
+
+**[Stellar Statements](https://usealcove.netlify.app/statements)** is a page on our site that works like an outside platform: it has its own server and its own key. It exports the payment history of any Stellar account as a CSV, for 0.1 test XLM per row. Nobody knows the number of rows until it looks, so this is a case where paying in advance does not work well.
+
+1. **You approve a limit**, for example 30 XLM. Your wallet signs, and the money stays in your account.
+2. **The server checks the approval** in the vault. It does not rely on what the browser says.
+3. **It reads the payments** from Stellar's public Horizon servers, Mainnet or Testnet, up to the number of rows your limit covers.
+4. **It collects for those rows**, waits for the confirmation and returns the file. If 175 rows cost 17.5 XLM, the other 12.5 XLM is free again at once. If there are no payments, it cancels the approval and charges nothing.
+
+**It needs no database.** The order number is the fingerprint of the order and a random secret. So an approval fits exactly one order, and only the browser that made it can fetch the result. If the connection drops after you paid, asking again returns the same rows without a second payment, for about 11 hours, because the vault's public events show that the order was paid.
+
+The payment data is real. The money is test money. The code is in [`apps/web/platform`](apps/web/platform) (server) and [`StatementsView.tsx`](apps/web/src/views/StatementsView.tsx) (page).
+
+No outside platform has tried Alcove yet.
 
 ---
 
@@ -124,6 +149,7 @@ The money stays in the vault the whole time. It is not lent or invested, and bal
 **In your browser.** Open [usealcove.netlify.app](https://usealcove.netlify.app). You need no extension: "Create a free browser wallet" makes a Testnet wallet with free test money.
 
 - **Try it:** create an address, claim it, deposit, and place an order at the demo shop. Press **What if the shop is hacked?**, collect part of the order as the shop, then withdraw the rest.
+- **[Sample platform](https://usealcove.netlify.app/statements):** order a real export and watch the platform collect less than you approved. [How it works](#a-platform-that-uses-it).
 - **Proofs:** press **Try to take it** to ask the live contract to pay the shop, our admin or our operator from a customer's account. Every recorded transaction links to a public explorer.
 
 **From your computer.** This needs Node.js, and no keys or packages:
@@ -151,16 +177,23 @@ node scripts/start.mjs
 
 It uses the same live Testnet vault as the hosted site.
 
+The same command also runs the server of the [sample platform](#a-platform-that-uses-it), at `http://localhost:5173/statements`. The first start creates a funded Testnet key for it in `apps/web/.env.local`, which git ignores.
+
 **Tests and builds.** The contract needs Rust 1.91 or newer, the `wasm32v1-none` target and Stellar CLI 30.1.0.
 
 ```bash
 cargo test --workspace          # 20 contract tests
 stellar contract build          # target/wasm32v1-none/release/alcove_vault.wasm
+
+cd packages/alcove-kit && npm ci && npm test   # 7 kit tests
+cd apps/web && npm ci && npm test              # 9 tests of the sample platform's server
 ```
+
+Run each of the last two from the root of the repository.
 
 On Windows without the MSVC linker, use `cargo +stable-x86_64-pc-windows-gnu test --workspace`, and set `RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-gnu` for the build.
 
-`node scripts/deploy-testnet.mjs` deploys your own vault and records a new set of transactions. The service that credits ordinary transfers needs `GUARDIAN_SECRET_KEY` on the host. Without it, that service does nothing and the rest still works.
+`node scripts/deploy-testnet.mjs` deploys your own vault and records a new set of transactions. To host the site, set two keys on the host: `GUARDIAN_SECRET_KEY` for the service that credits ordinary transfers, and `PLATFORM_SECRET_KEY` (any funded Testnet account) for the sample platform. Without one of them, only that part does not work.
 
 ---
 
@@ -168,10 +201,10 @@ On Windows without the MSVC linker, use `cargo +stable-x86_64-pc-windows-gnu tes
 
 | Judged on | Where to look |
 |---|---|
-| **Working product (30)** | One contract on Testnet and [13 recorded transactions](#live-on-stellar-testnet). Anyone can claim, deposit, order, collect and withdraw from the browser. The site has no sample data or simulation mode. |
+| **Working product (30)** | One contract on Testnet and [13 recorded transactions](#live-on-stellar-testnet). Anyone can claim, deposit, order, collect and withdraw from the browser. A [sample platform](#a-platform-that-uses-it) charges for a real service, with its own server and key. The site has no sample data or simulation mode. |
 | **Innovation (25)** | Card-style holds on a balance the customer still owns, for many customers in one vault, using the [contract addresses that Protocol 30 introduced](#what-it-uses-from-stellar). [What is and isn't new](#questions-people-ask). |
-| **Market fit (25)** | [Who it is for](#who-it-is-for), who it is not for, and [why a platform would integrate it](#for-platforms). |
-| **Code quality (20)** | A 20 KB contract with 20 tests. One of them runs 3,000 random actions and checks that no money appears or disappears. An on-chain verifier, and plain lists of [what is not finished](#what-is-not-finished) and [what you have to trust](#what-you-have-to-trust). |
+| **Market fit (25)** | [Who it is for](#who-it-is-for), who it is not for, and [why and how a platform would integrate it](#for-platforms). |
+| **Code quality (20)** | A 20 KB contract with 20 tests, and a [kit](#the-kit) with its own. One of them runs 3,000 random actions and checks that no money appears or disappears. An on-chain verifier, and plain lists of [what is not finished](#what-is-not-finished) and [what you have to trust](#what-you-have-to-trust). |
 
 ---
 
@@ -208,8 +241,9 @@ After the last one, #1001 held 5 XLM and #2001 held 20 XLM. Visitors can pay int
 
 ## What is not finished
 
-- **No kit for platforms.** There is no code library, invite link or order dashboard yet. A platform would have to call the contract itself.
-- **The shop is a demo.** On the site you play both sides. The shop is a second Testnet wallet in your browser that signs real Testnet transactions.
+- **The kit is a first version.** It is in this repository but not on npm, and the only platform that uses it is our own sample. There is no invite link or order dashboard. The kit has not had a security audit. The other pages of our website were built before it and make their own contract calls.
+- **The shop under "Try it" is a demo.** There you play both sides: the shop is a second Testnet wallet in your browser that signs real Testnet transactions. On the sample platform you are only the customer, and the platform's key is on its server.
+- **The sample platform has limits.** A statement has at most 1,000 rows, newest first, from the account's latest 2,000 payment records. Horizon does not give the amount of an account merge, so that cell is empty.
 - **Test money only.** The vault holds Testnet XLM. A stablecoin such as USDC would be the likely choice for real use.
 - **No delivery check and no disputes.** If a platform collects and does not deliver, the contract cannot help.
 - **No outside security audit.**
@@ -278,7 +312,7 @@ Stellar's older numbered `M...` addresses only work for ordinary accounts, where
 1. An outside security audit.
 2. A stablecoin. Its issuer may be able to freeze it, which no vault can prevent.
 3. A shared (multi-signature) admin key and more than one operator, so that no single key can pause deposits or report transfers.
-4. A kit for platforms: a code library, an invite link that lets a customer claim an account, and a page for collecting orders.
+4. More for platforms: the kit on npm, an invite link that lets a customer claim an account, and a page for collecting orders.
 5. Optionally, a hold that the platform can collect only after the customer confirms delivery.
 
 ---
@@ -289,8 +323,10 @@ Stellar's older numbered `M...` addresses only work for ordinary accounts, where
 contracts/alcove_vault/       The Soroban contract and its tests
 apps/web/                     Website (React, Vite), reads and writes Testnet directly
 apps/web/netlify/functions/   The service that credits ordinary transfers
+apps/web/platform/            The server of Stellar Statements, the sample platform
+packages/alcove-kit/          JavaScript library for platforms
 config/deployments.json       Contract ID, code hash and recorded transactions
-scripts/start.mjs             Runs the website
+scripts/start.mjs             Runs the website and the sample platform
 scripts/verify-testnet.mjs    The 20 on-chain checks
 scripts/deploy-testnet.mjs    Deploys a vault and records the transactions
 ```

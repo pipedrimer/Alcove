@@ -8,20 +8,27 @@ Alcove gives each customer of a platform a balance that only they can withdraw. 
 contracts/alcove_vault/src/   lib.rs (functions), types.rs (storage, errors, limits), events.rs, test.rs
 config/deployments.json       Written by the deploy script. Read by the website, the service and the verifier
 scripts/
-├── start.mjs                 Installs and starts the website on :5173
+├── start.mjs                 Installs and starts the website, with the sample platform's server, on :5173
 ├── verify-testnet.mjs        20 read-only checks against Testnet. No keys, no npm packages
 └── deploy-testnet.mjs        Deploys a vault, records 13 transactions and 3 calls that must be refused
+packages/alcove-kit/          JavaScript library for platforms. src/index.js, types/ is generated from its JSDoc
 apps/web/                     React 19, Vite, Tailwind 4
 ├── netlify/functions/credit-transfers.mts   Every 5 minutes: credits ordinary transfers
+├── netlify/functions/api.mts The sample platform's server on Netlify. vite.config.ts runs it locally
+├── platform/                 Stellar Statements, the sample platform. Uses the kit
+│   ├── order.ts              Price, limits and the text whose fingerprint is the order number
+│   ├── api.ts                Checks the approval, does the work, collects. Holds the platform's key
+│   └── payments.ts           Horizon payments to CSV rows
 ├── netlify/lib/stellar.mts   Read and send helpers for that function
 └── src/
     ├── lib/deployment.ts     The only access to deployments.json, and the text of each recorded transaction
     ├── lib/sorobanTestnet.ts Contract reads, signed transactions, test calls
     ├── lib/wallet.ts         Varial wallet, browser wallet, demo shop wallet
+    ├── lib/statements.ts     The customer's side of an order at the sample platform
     ├── lib/muxedAddress.ts   W... addresses, using the Stellar SDK
-    ├── store/                alcoveStore.tsx (state and actions), routes.ts (/, /accounts, /proofs)
+    ├── store/                alcoveStore.tsx (state and actions), routes.ts (/, /accounts, /statements, /proofs)
     ├── components/           Layout, AccountDrawer, Holds, ActivityList, ui/Primitives
-    └── views/                OverviewView, AccountsView ("Try it"), ProofsView
+    └── views/                OverviewView, AccountsView ("Try it"), StatementsView, ProofsView
 ```
 
 ## Rules a change must keep
@@ -33,7 +40,8 @@ apps/web/                     React 19, Vite, Tailwind 4
 5. **Balances are exact.** The sum of all balances never exceeds the tokens in the vault. The money is not lent or invested.
 6. **Ordinary transfers are credited once.** `credit_transfer` is keyed by transaction hash and event index. The index is `Number(id.split('-')[1])` of the `transfer` event, not of the `fee` event. It never credits more than the vault received.
 7. **Nothing pretends to be real.** The website shows only live reads and confirmed transactions. A test call that is not sent must say so and must not show a transaction hash.
-8. **No copied IDs.** Contract IDs and hashes in code come from `config/deployments.json`.
+8. **The platform's server decides.** It checks the hold on-chain before it delivers, never from what the browser says. It hands over the result only after the collection is confirmed.
+9. **No copied IDs.** Contract IDs and hashes in code come from `config/deployments.json`.
 
 A `W...` address (CAP-0084) is one version byte `0xB0`, the 32-byte contract hash, an 8-byte big-endian account number and a 2-byte little-endian CRC16-XModem checksum. That is 43 bytes, or 69 Base32 characters.
 
@@ -47,12 +55,16 @@ node scripts/verify-testnet.mjs   # 20 on-chain checks
 cargo test --workspace            # 20 contract tests
 stellar contract build            # target/wasm32v1-none/release/alcove_vault.wasm
 cd apps/web && npm run build      # typecheck and production build
+cd packages/alcove-kit && npm test       # 7 tests. `npm run types` after changing the JSDoc
+cd apps/web && npm test                  # 9 tests of the sample platform's server
 ```
 
 - Do not use plain `cargo build` for the WASM. It fails with `soroban-sdk` 30.1.
 - Windows without the MSVC linker: `cargo +stable-x86_64-pc-windows-gnu test --workspace`, and `RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-gnu` for the build.
 - Changing the contract, including the `///` comments on its functions, changes the code hash. Deploy again with `node scripts/deploy-testnet.mjs`, then update the IDs in the README and in this file.
 - The deploy script keeps its Testnet keys in `.env.testnet`, which git ignores. Never commit or print it.
+- The website installs a copy of the kit, not a link. After changing the kit, run `npm install ../../packages/alcove-kit` in `apps/web`.
+- The sample platform's server signs with `PLATFORM_SECRET_KEY`, any funded Testnet account. Locally the first start creates it in `apps/web/.env.local`.
 - The crediting service signs with `GUARDIAN_SECRET_KEY`, set on the host. It must be the vault's operator.
 
 ## Read the live vault

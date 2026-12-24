@@ -1,3 +1,4 @@
+import { keypairSigner, type Signer } from '@alcove/kit';
 import { Keypair, Networks } from '@stellar/stellar-sdk';
 import type { WalletProvider, WalletState } from '../types/alcove';
 
@@ -192,6 +193,13 @@ export function getBrowserWalletKeypair(): Keypair {
   const keypair = loadBrowserKeypair();
   if (!keypair) throw new Error('The browser wallet key is missing. Connect the wallet again.');
   return keypair;
+}
+
+/** The connected wallet, in the form the Alcove kit expects. */
+export function walletSigner(wallet: WalletState): Signer {
+  if (!wallet.connected || !wallet.publicKey) throw new Error('Connect a Testnet wallet first.');
+  if (wallet.provider === 'testnet-burner') return keypairSigner(getBrowserWalletKeypair());
+  return { address: wallet.publicKey, sign: (xdr) => signTransactionXdr(xdr, wallet) };
 }
 
 /** Address of this browser's demo shop, or null if the visitor has not placed an order yet. */

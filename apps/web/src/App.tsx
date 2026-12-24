@@ -7,6 +7,9 @@ import type { NavViewId } from './types/alcove';
 const VIEWS: Record<NavViewId, React.ComponentType> = {
   overview: OverviewView,
   accounts: lazy(() => import('./views/AccountsView').then((m) => ({ default: m.AccountsView }))),
+  statements: lazy(() =>
+    import('./views/StatementsView').then((m) => ({ default: m.StatementsView }))
+  ),
   proofs: lazy(() => import('./views/ProofsView').then((m) => ({ default: m.ProofsView }))),
 };
 

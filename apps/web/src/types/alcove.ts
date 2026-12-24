@@ -1,4 +1,4 @@
-export type NavViewId = 'overview' | 'accounts' | 'proofs';
+export type NavViewId = 'overview' | 'accounts' | 'statements' | 'proofs';
 
 export type WalletProvider = 'varial' | 'testnet-burner';
 

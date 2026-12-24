@@ -89,6 +89,14 @@ interface AlcoveStore {
   createAccounts: (count: number, label: string) => Account[];
   liveEvents: ActivityEvent[];
   liveTxPending: LiveAction | null;
+  /** Runs one transaction, then adds it to the activity list. Shows a message if it fails. */
+  runLive: (
+    action: LiveAction,
+    details: Pick<ActivityEvent, 'type' | 'title' | 'muxId' | 'amountXlm'>,
+    submit: () => Promise<LiveTxResult>
+  ) => Promise<boolean>;
+  /** Adds a transaction that somebody else sent, such as a platform. */
+  recordEvent: (event: Omit<ActivityEvent, 'id' | 'timestamp'>) => void;
   liveClaim: (account: Account) => Promise<boolean>;
   liveDeposit: (account: Account, stroops: bigint) => Promise<boolean>;
   liveWithdraw: (account: Account, stroops: bigint) => Promise<boolean>;
@@ -307,6 +315,15 @@ export function AlcoveProvider({ children }: { children: ReactNode }) {
     [ownAccounts, pushToast, refreshAccounts]
   );
 
+  const recordEvent = useCallback((details: Omit<ActivityEvent, 'id' | 'timestamp'>) => {
+    const event = { ...details, id: details.txHash, timestamp: new Date().toISOString() };
+    setLiveEvents((prev) => {
+      const next = [event, ...prev.filter((e) => e.id !== event.id)].slice(0, 50);
+      saveList(EVENTS_KEY, next);
+      return next;
+    });
+  }, []);
+
   const runLive = useCallback(
     async (
       action: LiveAction,
@@ -323,18 +340,7 @@ export function AlcoveProvider({ children }: { children: ReactNode }) {
       const publicKey = wallet.publicKey;
       try {
         const { txHash, ledger } = await submit();
-        const event: ActivityEvent = {
-          ...details,
-          id: txHash,
-          timestamp: new Date().toISOString(),
-          txHash,
-          ledger,
-        };
-        setLiveEvents((prev) => {
-          const next = [event, ...prev].slice(0, 50);
-          saveList(EVENTS_KEY, next);
-          return next;
-        });
+        recordEvent({ ...details, txHash, ledger });
         pushToast({
           tone: 'emerald',
           title: `${details.title} confirmed`,
@@ -358,7 +364,7 @@ export function AlcoveProvider({ children }: { children: ReactNode }) {
         });
       }
     },
-    [pushToast, refreshLive, wallet.connected, wallet.publicKey]
+    [pushToast, recordEvent, refreshLive, wallet.connected, wallet.publicKey]
   );
 
   const liveClaim = useCallback(
@@ -471,6 +477,8 @@ export function AlcoveProvider({ children }: { children: ReactNode }) {
     createAccounts,
     liveEvents,
     liveTxPending,
+    runLive,
+    recordEvent,
     liveClaim,
     liveDeposit,
     liveWithdraw,

@@ -11,6 +11,12 @@ export interface RouteInfo {
 export const ROUTES: RouteInfo[] = [
   { id: 'overview', path: '/', label: 'Overview', title: 'Alcove: use a platform without handing it your money' },
   { id: 'accounts', path: '/accounts', label: 'Try it', title: 'Try it | Alcove' },
+  {
+    id: 'statements',
+    path: '/statements',
+    label: 'Sample platform',
+    title: 'Stellar Statements, a sample platform | Alcove',
+  },
   { id: 'proofs', path: '/proofs', label: 'Proofs', title: 'Proofs | Alcove' },
 ];
 

@@ -299,7 +299,7 @@ export function Layout({ children }: { children: ReactNode }) {
           <nav
             id="mobile-menu"
             aria-label="Main"
-            className="grid grid-cols-3 gap-1.5 border-t border-[#E6E5DF] bg-white px-4 py-3 sm:px-6 lg:hidden"
+            className="grid grid-cols-2 gap-1.5 border-t border-[#E6E5DF] bg-white px-4 py-3 sm:px-6 lg:hidden"
           >
             {navLinks('px-3 py-2.5 text-sm')}
           </nav>

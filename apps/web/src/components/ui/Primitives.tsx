@@ -115,7 +115,7 @@ function CloseGlyph({ className = 'h-4 w-4' }: { className?: string }) {
 
 /* ── Panel ────────────────────────────────────────────────────────────────── */
 
-export interface PanelProps extends React.HTMLAttributes<HTMLDivElement> {
+export interface PanelProps extends React.ComponentPropsWithRef<'div'> {
   elevated?: boolean;
   accent?: 'none' | 'cyan' | 'gold' | 'crimson' | 'emerald';
 }
